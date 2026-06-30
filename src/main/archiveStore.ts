@@ -1,0 +1,439 @@
+import Database from "better-sqlite3";
+import fs from "node:fs";
+import path from "node:path";
+import { DomUtils, parseDocument } from "htmlparser2";
+import type {
+  ArchiveMessage,
+  ArchiveStats,
+  AttachmentRecord,
+  ConversationSummary,
+  ImportResult,
+  MessageFilters,
+  SearchResult
+} from "../shared/types";
+import { safeText, stripHtml } from "../shared/text";
+
+interface GraphChat {
+  id: string;
+  topic?: string | null;
+  chatType?: string | null;
+  createdDateTime?: string | null;
+  lastUpdatedDateTime?: string | null;
+}
+
+interface GraphMemberEntry {
+  chatId?: string;
+  member?: {
+    userId?: string;
+    displayName?: string;
+    email?: string;
+  };
+}
+
+interface GraphMessageEnvelope {
+  chatId: string;
+  chatTopic?: string | null;
+  chatType?: string | null;
+  message: GraphMessage;
+}
+
+interface GraphMessage {
+  id: string;
+  createdDateTime?: string | null;
+  lastModifiedDateTime?: string | null;
+  lastEditedDateTime?: string | null;
+  deletedDateTime?: string | null;
+  messageType?: string | null;
+  importance?: string | null;
+  body?: {
+    content?: string | null;
+  };
+  from?: {
+    user?: {
+      id?: string | null;
+      displayName?: string | null;
+    };
+    application?: {
+      displayName?: string | null;
+    };
+  } | null;
+  attachments?: Array<{
+    name?: string;
+    contentType?: string;
+    contentUrl?: string;
+  }>;
+}
+
+export class ArchiveStore {
+  private db: Database.Database;
+  readonly backupRoot: string;
+  readonly databasePath: string;
+
+  constructor(userDataPath: string) {
+    this.backupRoot = path.join(userDataPath, "backups");
+    this.databasePath = path.join(userDataPath, "archive.sqlite");
+    fs.mkdirSync(this.backupRoot, { recursive: true });
+    this.db = new Database(this.databasePath);
+    this.db.pragma("journal_mode = WAL");
+    this.db.pragma("foreign_keys = ON");
+    this.migrate();
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  private migrate(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS conversations (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        type TEXT NOT NULL,
+        source TEXT NOT NULL,
+        created_at TEXT,
+        updated_at TEXT,
+        last_message_at TEXT,
+        raw_json TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS participants (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        conversation_id TEXT NOT NULL,
+        user_id TEXT,
+        display_name TEXT NOT NULL,
+        email TEXT,
+        avatar_url TEXT,
+        UNIQUE(conversation_id, user_id, display_name),
+        FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS messages (
+        id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        sender_id TEXT,
+        sender_name TEXT NOT NULL,
+        created_at TEXT,
+        edited_at TEXT,
+        deleted_at TEXT,
+        message_type TEXT NOT NULL,
+        importance TEXT,
+        body_html TEXT NOT NULL,
+        body_text TEXT NOT NULL,
+        has_attachments INTEGER NOT NULL DEFAULT 0,
+        raw_json TEXT,
+        PRIMARY KEY(id, conversation_id),
+        FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS attachments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        message_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        url TEXT,
+        content_type TEXT,
+        local_path TEXT,
+        raw_json TEXT,
+        UNIQUE(message_id, conversation_id, name, url),
+        FOREIGN KEY(message_id, conversation_id) REFERENCES messages(id, conversation_id) ON DELETE CASCADE
+      );
+
+      CREATE VIRTUAL TABLE IF NOT EXISTS message_fts USING fts5(
+        conversation_id UNINDEXED,
+        message_id UNINDEXED,
+        chat_title,
+        sender_name,
+        body_text,
+        attachment_text
+      );
+    `);
+  }
+
+  getStats(): ArchiveStats {
+    const conversations = this.db.prepare("SELECT COUNT(*) AS count FROM conversations").get() as { count: number };
+    const messages = this.db.prepare("SELECT COUNT(*) AS count FROM messages").get() as { count: number };
+    const attachments = this.db.prepare("SELECT COUNT(*) AS count FROM attachments").get() as { count: number };
+    return { conversations: conversations.count, messages: messages.count, attachments: attachments.count, backupRoot: this.backupRoot, databasePath: this.databasePath };
+  }
+
+  listConversations(): ConversationSummary[] {
+    return this.db.prepare(`
+      SELECT
+        c.id,
+        c.title,
+        c.type,
+        c.source,
+        c.last_message_at AS lastMessageAt,
+        (SELECT m.body_text FROM messages m WHERE m.conversation_id = c.id ORDER BY COALESCE(m.created_at, '') DESC LIMIT 1) AS lastMessagePreview,
+        (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS messageCount,
+        (SELECT COUNT(*) FROM participants p WHERE p.conversation_id = c.id) AS participantCount
+      FROM conversations c
+      ORDER BY COALESCE(c.last_message_at, c.updated_at, c.created_at, '') DESC, c.title ASC
+    `).all() as ConversationSummary[];
+  }
+
+  getMessages(conversationId: string, filters: MessageFilters = {}): ArchiveMessage[] {
+    const clauses = ["m.conversation_id = @conversationId"];
+    const params: Record<string, unknown> = { conversationId };
+    if (filters.sender) { clauses.push("m.sender_name = @sender"); params.sender = filters.sender; }
+    if (filters.dateFrom) { clauses.push("m.created_at >= @dateFrom"); params.dateFrom = filters.dateFrom; }
+    if (filters.dateTo) { clauses.push("m.created_at <= @dateTo"); params.dateTo = filters.dateTo; }
+    if (filters.hasAttachments) clauses.push("m.has_attachments = 1");
+    if (filters.showDeleted) clauses.push("m.deleted_at IS NOT NULL");
+    if (filters.showEdited) clauses.push("m.edited_at IS NOT NULL");
+    if (filters.query) { clauses.push("m.body_text LIKE @query"); params.query = `%${filters.query}%`; }
+
+    const rows = this.db.prepare(`
+      SELECT
+        m.id,
+        m.conversation_id AS conversationId,
+        m.sender_id AS senderId,
+        m.sender_name AS senderName,
+        m.created_at AS createdAt,
+        m.edited_at AS editedAt,
+        m.deleted_at AS deletedAt,
+        m.message_type AS messageType,
+        m.importance,
+        m.body_html AS bodyHtml,
+        m.body_text AS bodyText,
+        m.has_attachments AS hasAttachments
+      FROM messages m
+      WHERE ${clauses.join(" AND ")}
+      ORDER BY COALESCE(m.created_at, '') ASC, m.id ASC
+    `).all(params) as Array<Omit<ArchiveMessage, "attachments" | "hasAttachments"> & { hasAttachments: 0 | 1 }>;
+
+    const attachments = this.db.prepare(`
+      SELECT id, message_id AS messageId, name, url, content_type AS contentType, local_path AS localPath
+      FROM attachments
+      WHERE conversation_id = ? AND message_id = ?
+      ORDER BY name ASC
+    `);
+
+    return rows.map((row) => ({
+      ...row,
+      hasAttachments: row.hasAttachments === 1,
+      attachments: attachments.all(conversationId, row.id) as AttachmentRecord[]
+    }));
+  }
+
+  search(query: string): SearchResult[] {
+    if (!query.trim()) return [];
+    return this.db.prepare(`
+      SELECT
+        f.conversation_id AS conversationId,
+        c.title AS conversationTitle,
+        f.message_id AS messageId,
+        f.sender_name AS senderName,
+        m.created_at AS createdAt,
+        snippet(message_fts, 4, '<mark>', '</mark>', '...', 18) AS snippet
+      FROM message_fts f
+      JOIN conversations c ON c.id = f.conversation_id
+      JOIN messages m ON m.id = f.message_id AND m.conversation_id = f.conversation_id
+      WHERE message_fts MATCH @query
+      ORDER BY COALESCE(m.created_at, '') DESC
+      LIMIT 100
+    `).all({ query }) as SearchResult[];
+  }
+
+  importJsonlDirectory(directory: string): ImportResult {
+    const errors: string[] = [];
+    const chats = this.readJsonl<GraphChat>(path.join(directory, "chats.jsonl"), errors);
+    const members = this.readJsonl<GraphMemberEntry>(path.join(directory, "chat_members.jsonl"), errors);
+    const messages = this.readJsonl<GraphMessageEnvelope>(path.join(directory, "chat_messages.jsonl"), errors);
+    const chatMap = new Map(chats.map((chat) => [chat.id, chat]));
+    const memberMap = new Map<string, NonNullable<GraphMemberEntry["member"]>[]>();
+    for (const entry of members) {
+      if (!entry.chatId || !entry.member) continue;
+      const list = memberMap.get(entry.chatId) ?? [];
+      list.push(entry.member);
+      memberMap.set(entry.chatId, list);
+    }
+
+    this.db.transaction(() => {
+      for (const chat of chats) this.upsertConversationFromGraph(chat, memberMap.get(chat.id) ?? []);
+      for (const envelope of messages) {
+        const chat = chatMap.get(envelope.chatId) ?? { id: envelope.chatId, topic: envelope.chatTopic, chatType: envelope.chatType };
+        this.upsertConversationFromGraph(chat, memberMap.get(envelope.chatId) ?? []);
+        this.upsertMessageFromGraph(envelope.chatId, envelope.message);
+      }
+      this.refreshConversationDates();
+      this.rebuildFts();
+    })();
+
+    return { conversations: chats.length || new Set(messages.map((item) => item.chatId)).size, messages: messages.length, attachments: this.getStats().attachments, errors };
+  }
+
+  importHtmlDirectory(directory: string): ImportResult {
+    const errors: string[] = [];
+    const files = fs.readdirSync(directory).filter((file) => file.toLowerCase().endsWith(".html")).map((file) => path.join(directory, file));
+    this.db.transaction(() => {
+      for (const file of files) {
+        try {
+          this.importHtmlFile(file);
+        } catch (error) {
+          errors.push(`${path.basename(file)}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      this.refreshConversationDates();
+      this.rebuildFts();
+    })();
+    return { conversations: files.length, messages: this.getStats().messages, attachments: this.getStats().attachments, errors };
+  }
+
+  seedDemoData(): ImportResult {
+    const now = new Date();
+    const chat: GraphChat = { id: "demo-chat", topic: "Project Handover", chatType: "group", createdDateTime: new Date(now.getTime() - 86400000).toISOString(), lastUpdatedDateTime: now.toISOString() };
+    const messages: GraphMessage[] = [
+      {
+        id: "demo-1",
+        createdDateTime: new Date(now.getTime() - 7200000).toISOString(),
+        messageType: "message",
+        importance: "normal",
+        body: { content: "<p>I imported the backup viewer shell. Search and read-only archive mode are wired.</p>" },
+        from: { user: { id: "u1", displayName: "Kar Hoong" } },
+        attachments: []
+      },
+      {
+        id: "demo-2",
+        createdDateTime: new Date(now.getTime() - 3600000).toISOString(),
+        lastEditedDateTime: new Date(now.getTime() - 3300000).toISOString(),
+        messageType: "message",
+        importance: "high",
+        body: { content: "<p>Please keep raw JSON alongside SQLite so we can reprocess later.</p>" },
+        from: { user: { id: "u2", displayName: "Archive Bot" } },
+        attachments: [{ name: "migration-notes.md", contentType: "reference", contentUrl: "https://example.invalid/migration-notes.md" }]
+      }
+    ];
+    this.db.transaction(() => {
+      this.upsertConversationFromGraph(chat, [
+        { userId: "u1", displayName: "Kar Hoong", email: "karhoong@example.invalid" },
+        { userId: "u2", displayName: "Archive Bot", email: "archive@example.invalid" }
+      ]);
+      for (const message of messages) this.upsertMessageFromGraph(chat.id, message);
+      this.refreshConversationDates();
+      this.rebuildFts();
+    })();
+    return { conversations: 1, messages: messages.length, attachments: 1, errors: [] };
+  }
+
+  private readJsonl<T>(file: string, errors: string[]): T[] {
+    if (!fs.existsSync(file)) return [];
+    return fs.readFileSync(file, "utf8").split(/\r?\n/).filter(Boolean).flatMap((line, index) => {
+      try {
+        return [JSON.parse(line) as T];
+      } catch (error) {
+        errors.push(`${path.basename(file)}:${index + 1}: ${error instanceof Error ? error.message : String(error)}`);
+        return [];
+      }
+    });
+  }
+
+  private upsertConversationFromGraph(chat: GraphChat, members: NonNullable<GraphMemberEntry["member"]>[]): void {
+    const title = safeText(chat.topic, members.map((member) => member.displayName).filter(Boolean).join(", ") || "Untitled chat");
+    this.db.prepare(`
+      INSERT INTO conversations (id, title, type, source, created_at, updated_at, raw_json)
+      VALUES (@id, @title, @type, 'graph', @createdAt, @updatedAt, @rawJson)
+      ON CONFLICT(id) DO UPDATE SET title = excluded.title, type = excluded.type, updated_at = excluded.updated_at, raw_json = excluded.raw_json
+    `).run({
+      id: chat.id,
+      title,
+      type: this.normalizeChatType(chat.chatType),
+      createdAt: chat.createdDateTime ?? null,
+      updatedAt: chat.lastUpdatedDateTime ?? null,
+      rawJson: JSON.stringify(chat)
+    });
+
+    for (const member of members) {
+      this.db.prepare("INSERT OR IGNORE INTO participants (conversation_id, user_id, display_name, email) VALUES (?, ?, ?, ?)")
+        .run(chat.id, member.userId ?? null, safeText(member.displayName, "Unknown"), member.email ?? null);
+    }
+  }
+
+  private upsertMessageFromGraph(conversationId: string, message: GraphMessage): void {
+    const sender = message.from?.user?.displayName ?? message.from?.application?.displayName ?? "Unknown";
+    const senderId = message.from?.user?.id ?? null;
+    const bodyHtml = message.body?.content ?? "";
+    const bodyText = stripHtml(bodyHtml);
+    const attachments = message.attachments ?? [];
+    this.db.prepare(`
+      INSERT INTO messages (id, conversation_id, sender_id, sender_name, created_at, edited_at, deleted_at, message_type, importance, body_html, body_text, has_attachments, raw_json)
+      VALUES (@id, @conversationId, @senderId, @senderName, @createdAt, @editedAt, @deletedAt, @messageType, @importance, @bodyHtml, @bodyText, @hasAttachments, @rawJson)
+      ON CONFLICT(id, conversation_id) DO UPDATE SET
+        sender_id = excluded.sender_id, sender_name = excluded.sender_name, created_at = excluded.created_at,
+        edited_at = excluded.edited_at, deleted_at = excluded.deleted_at, message_type = excluded.message_type,
+        importance = excluded.importance, body_html = excluded.body_html, body_text = excluded.body_text,
+        has_attachments = excluded.has_attachments, raw_json = excluded.raw_json
+    `).run({
+      id: message.id,
+      conversationId,
+      senderId,
+      senderName: sender,
+      createdAt: message.createdDateTime ?? null,
+      editedAt: message.lastEditedDateTime ?? message.lastModifiedDateTime ?? null,
+      deletedAt: message.deletedDateTime ?? null,
+      messageType: message.messageType ?? "message",
+      importance: message.importance ?? null,
+      bodyHtml,
+      bodyText,
+      hasAttachments: attachments.length > 0 ? 1 : 0,
+      rawJson: JSON.stringify(message)
+    });
+
+    for (const attachment of attachments) {
+      this.db.prepare("INSERT OR IGNORE INTO attachments (message_id, conversation_id, name, url, content_type, raw_json) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(message.id, conversationId, safeText(attachment.name, "Attachment"), attachment.contentUrl ?? null, attachment.contentType ?? null, JSON.stringify(attachment));
+    }
+  }
+
+  private importHtmlFile(file: string): void {
+    const html = fs.readFileSync(file, "utf8");
+    const document = parseDocument(html);
+    const h1 = DomUtils.findOne((node) => node.type === "tag" && node.name === "h1", document.children, true);
+    const title = safeText(h1 ? DomUtils.textContent(h1) : "", path.basename(file, ".html"));
+    const conversationId = `html:${path.basename(file)}`;
+    this.db.prepare(`
+      INSERT INTO conversations (id, title, type, source, updated_at, raw_json)
+      VALUES (?, ?, 'unknown', 'html', ?, ?)
+      ON CONFLICT(id) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at, raw_json = excluded.raw_json
+    `).run(conversationId, title, new Date().toISOString(), JSON.stringify({ file }));
+
+    const blocks = DomUtils.findAll((node) => node.type === "tag" && (node.attribs?.class ?? "").includes("group/message"), document.children);
+    if (blocks.length === 0) {
+      this.upsertHtmlMessage(conversationId, `html:${path.basename(file)}:summary`, "Imported HTML", stripHtml(html), html, false, false);
+      return;
+    }
+    blocks.forEach((block, index) => {
+      const text = DomUtils.textContent(block).replace(/\s+/g, " ").trim();
+      const sender = safeText(text.split(/\d{1,2} \w+ \d{4}/)[0], "Imported HTML");
+      this.upsertHtmlMessage(conversationId, `html:${path.basename(file)}:${index}`, sender, text, DomUtils.getOuterHTML(block), block.attribs?.["data-deleted"] === "true", block.attribs?.["data-edited"] === "true");
+    });
+  }
+
+  private upsertHtmlMessage(conversationId: string, id: string, senderName: string, bodyText: string, bodyHtml: string, deleted: boolean, edited: boolean): void {
+    this.db.prepare(`
+      INSERT INTO messages (id, conversation_id, sender_name, edited_at, deleted_at, message_type, body_html, body_text, has_attachments, raw_json)
+      VALUES (?, ?, ?, ?, ?, 'message', ?, ?, 0, ?)
+      ON CONFLICT(id, conversation_id) DO UPDATE SET sender_name = excluded.sender_name, body_html = excluded.body_html, body_text = excluded.body_text, edited_at = excluded.edited_at, deleted_at = excluded.deleted_at
+    `).run(id, conversationId, senderName, edited ? new Date().toISOString() : null, deleted ? new Date().toISOString() : null, bodyHtml, bodyText, JSON.stringify({ source: "html" }));
+  }
+
+  private refreshConversationDates(): void {
+    this.db.exec("UPDATE conversations SET last_message_at = (SELECT MAX(created_at) FROM messages WHERE messages.conversation_id = conversations.id)");
+  }
+
+  private rebuildFts(): void {
+    this.db.exec("DELETE FROM message_fts");
+    this.db.exec(`
+      INSERT INTO message_fts (conversation_id, message_id, chat_title, sender_name, body_text, attachment_text)
+      SELECT m.conversation_id, m.id, c.title, m.sender_name, m.body_text,
+        COALESCE((SELECT GROUP_CONCAT(a.name, ' ') FROM attachments a WHERE a.message_id = m.id AND a.conversation_id = m.conversation_id), '')
+      FROM messages m
+      JOIN conversations c ON c.id = m.conversation_id
+    `);
+  }
+
+  private normalizeChatType(chatType: string | null | undefined): string {
+    if (chatType === "oneOnOne" || chatType === "group" || chatType === "meeting") return chatType;
+    return "unknown";
+  }
+}

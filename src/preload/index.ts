@@ -1,0 +1,20 @@
+import { contextBridge, ipcRenderer } from "electron";
+import type { ExtractionOptions, ExtractionProgress, MessageFilters, TeamsArchiveApi } from "../shared/types";
+
+const api: TeamsArchiveApi = {
+  getSnapshot: () => ipcRenderer.invoke("archive:getSnapshot"),
+  getMessages: (conversationId: string, filters?: MessageFilters) => ipcRenderer.invoke("archive:getMessages", conversationId, filters),
+  search: (query: string) => ipcRenderer.invoke("archive:search", query),
+  startExtraction: (options: ExtractionOptions) => ipcRenderer.invoke("extraction:start", options),
+  importJsonlDirectory: () => ipcRenderer.invoke("archive:importJsonlDirectory"),
+  importHtmlDirectory: () => ipcRenderer.invoke("archive:importHtmlDirectory"),
+  seedDemoData: () => ipcRenderer.invoke("archive:seedDemoData"),
+  openExternal: (url: string) => ipcRenderer.invoke("archive:openExternal", url),
+  onExtractionProgress: (callback: (progress: ExtractionProgress) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: ExtractionProgress) => callback(progress);
+    ipcRenderer.on("extraction:progress", listener);
+    return () => ipcRenderer.removeListener("extraction:progress", listener);
+  }
+};
+
+contextBridge.exposeInMainWorld("teamsArchive", api);

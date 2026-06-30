@@ -1,0 +1,357 @@
+import DOMPurify from "dompurify";
+import {
+  Archive,
+  CalendarDays,
+  Download,
+  FileJson,
+  FileText,
+  Filter,
+  HardDrive,
+  Import,
+  Link,
+  Loader2,
+  MessageSquare,
+  Paperclip,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Users
+} from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import type { ReactElement } from "react";
+import type {
+  ArchiveMessage,
+  AppSnapshot,
+  ExtractionOptions,
+  ExtractionProgress,
+  MessageFilters,
+  SearchResult
+} from "../shared/types";
+
+const defaultExtraction: ExtractionOptions = {
+  clientId: "7f586887-37d3-4d1f-89cf-153c7d1bbe54",
+  tenantId: "organizations",
+  scopes: "Chat.Read User.ReadBasic.All offline_access",
+  includeInlineImages: true
+};
+
+export default function App(): ReactElement {
+  const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<ArchiveMessage[]>([]);
+  const [query, setQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [filters, setFilters] = useState<MessageFilters>({});
+  const [progress, setProgress] = useState<ExtractionProgress | null>(null);
+  const [extracting, setExtracting] = useState(false);
+  const [showExtract, setShowExtract] = useState(false);
+  const [extractionOptions, setExtractionOptions] = useState(defaultExtraction);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function refresh(): Promise<void> {
+    const next = await window.teamsArchive.getSnapshot();
+    setSnapshot(next);
+    if (!selectedId && next.conversations.length > 0) setSelectedId(next.conversations[0].id);
+  }
+
+  useEffect(() => {
+    refresh();
+    return window.teamsArchive.onExtractionProgress(setProgress);
+  }, []);
+
+  useEffect(() => {
+    if (!selectedId) {
+      setMessages([]);
+      return;
+    }
+    window.teamsArchive.getMessages(selectedId, filters).then(setMessages);
+  }, [selectedId, filters]);
+
+  useEffect(() => {
+    const handle = window.setTimeout(() => {
+      if (query.trim()) window.teamsArchive.search(query.trim()).then(setSearchResults);
+      else setSearchResults([]);
+    }, 180);
+    return () => window.clearTimeout(handle);
+  }, [query]);
+
+  const conversations = snapshot?.conversations ?? [];
+  const selected = conversations.find((conversation) => conversation.id === selectedId) ?? null;
+  const hasData = (snapshot?.stats.messages ?? 0) > 0;
+  const senders = useMemo(() => Array.from(new Set(messages.map((message) => message.senderName))).sort(), [messages]);
+
+  async function runImport(kind: "jsonl" | "html"): Promise<void> {
+    const result = kind === "jsonl" ? await window.teamsArchive.importJsonlDirectory() : await window.teamsArchive.importHtmlDirectory();
+    if (result) {
+      setNotice(`Imported ${result.messages} messages from ${result.conversations} conversations.`);
+      await refresh();
+    }
+  }
+
+  async function runSeed(): Promise<void> {
+    const result = await window.teamsArchive.seedDemoData();
+    setNotice(`Loaded demo archive with ${result.messages} messages.`);
+    await refresh();
+  }
+
+  async function startExtraction(): Promise<void> {
+    setExtracting(true);
+    setProgress({ phase: "auth", message: "Preparing Microsoft sign-in..." });
+    try {
+      const result = await window.teamsArchive.startExtraction(extractionOptions);
+      setNotice(`Extraction complete: ${result.messages} messages imported.`);
+      setShowExtract(false);
+      await refresh();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setExtracting(false);
+    }
+  }
+
+  return (
+    <div className="app-shell">
+      <nav className="rail">
+        <div className="rail-mark"><Archive size={23} /></div>
+        <button className="rail-button active" title="Chats"><MessageSquare size={21} /></button>
+        <button className="rail-button" title="Search"><Search size={21} /></button>
+        <button className="rail-button" title="Storage"><HardDrive size={21} /></button>
+      </nav>
+
+      <aside className="sidebar">
+        <div className="sidebar-header">
+          <div>
+            <p className="eyebrow">Read-only backup</p>
+            <h1>Chats</h1>
+          </div>
+          <button className="icon-button" onClick={() => setShowExtract(true)} title="Extract from Microsoft">
+            <Download size={18} />
+          </button>
+        </div>
+
+        <div className="search-box">
+          <Search size={17} />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search archive" />
+        </div>
+
+        {query && (
+          <div className="search-results">
+            <p className="section-label">Search results</p>
+            {searchResults.slice(0, 8).map((result) => (
+              <button key={`${result.conversationId}:${result.messageId}`} onClick={() => setSelectedId(result.conversationId)}>
+                <span>{result.conversationTitle}</span>
+                <small dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(result.snippet) }} />
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="conversation-list">
+          {conversations.map((conversation) => (
+            <button
+              key={conversation.id}
+              className={`conversation-card ${conversation.id === selectedId ? "selected" : ""}`}
+              onClick={() => setSelectedId(conversation.id)}
+            >
+              <div className="avatar-stack">{initials(conversation.title)}</div>
+              <div className="conversation-copy">
+                <div className="conversation-title-row">
+                  <strong>{conversation.title}</strong>
+                  <time>{formatShortDate(conversation.lastMessageAt)}</time>
+                </div>
+                <span>{conversation.lastMessagePreview || `${conversation.messageCount} archived messages`}</span>
+              </div>
+            </button>
+          ))}
+        </div>
+
+        <div className="storage-card">
+          <ShieldCheck size={18} />
+          <span>{snapshot?.stats.messages ?? 0} messages stored locally</span>
+        </div>
+      </aside>
+
+      <main className="content">
+        {!hasData ? (
+          <EmptyState onExtract={() => setShowExtract(true)} onJsonl={() => runImport("jsonl")} onHtml={() => runImport("html")} onDemo={runSeed} />
+        ) : (
+          <>
+            <header className="chat-header">
+              <div className="chat-title-block">
+                <div className="large-avatar">{initials(selected?.title ?? "Archive")}</div>
+                <div>
+                  <h2>{selected?.title ?? "Select a chat"}</h2>
+                  <p><Users size={15} /> {selected?.participantCount ?? 0} participants · {selected?.messageCount ?? 0} messages</p>
+                </div>
+              </div>
+              <div className="header-actions">
+                <button onClick={() => runImport("jsonl")}><FileJson size={16} /> Import JSONL</button>
+                <button onClick={() => runImport("html")}><FileText size={16} /> Import HTML</button>
+              </div>
+            </header>
+
+            <section className="filters">
+              <label>
+                <Filter size={15} />
+                <select value={filters.sender ?? ""} onChange={(event) => setFilters({ ...filters, sender: event.target.value || undefined })}>
+                  <option value="">All senders</option>
+                  {senders.map((sender) => <option key={sender} value={sender}>{sender}</option>)}
+                </select>
+              </label>
+              <label><CalendarDays size={15} /><input type="date" onChange={(event) => setFilters({ ...filters, dateFrom: event.target.value || undefined })} /></label>
+              <label><CalendarDays size={15} /><input type="date" onChange={(event) => setFilters({ ...filters, dateTo: event.target.value || undefined })} /></label>
+              <label className="check"><input type="checkbox" onChange={(event) => setFilters({ ...filters, hasAttachments: event.target.checked || undefined })} /> Attachments</label>
+              <label className="check"><input type="checkbox" onChange={(event) => setFilters({ ...filters, showEdited: event.target.checked || undefined })} /> Edited</label>
+              <label className="check"><input type="checkbox" onChange={(event) => setFilters({ ...filters, showDeleted: event.target.checked || undefined })} /> Deleted</label>
+            </section>
+
+            <MessageTimeline messages={messages} onOpenExternal={(url) => window.teamsArchive.openExternal(url)} />
+
+            <footer className="composer-readonly">
+              <span>Archive is read-only</span>
+              <p>Messages and attachments are preserved for viewing. Sending is disabled.</p>
+            </footer>
+          </>
+        )}
+      </main>
+
+      {showExtract && (
+        <ExtractionPanel
+          options={extractionOptions}
+          setOptions={setExtractionOptions}
+          progress={progress}
+          extracting={extracting}
+          onClose={() => setShowExtract(false)}
+          onStart={startExtraction}
+        />
+      )}
+
+      {notice && <button className="toast" onClick={() => setNotice(null)}>{notice}</button>}
+    </div>
+  );
+}
+
+function EmptyState(props: { onExtract: () => void; onJsonl: () => void; onHtml: () => void; onDemo: () => void }): ReactElement {
+  return (
+    <section className="empty-state">
+      <div className="empty-icon"><Sparkles size={32} /></div>
+      <p className="eyebrow">No archive loaded</p>
+      <h2>Start with a Teams backup or import an existing export.</h2>
+      <p className="empty-copy">Everything stays on this machine. The viewer is read-only and keeps raw data beside a searchable local index.</p>
+      <div className="empty-actions">
+        <button className="primary" onClick={props.onExtract}><Download size={18} /> Extract from Microsoft Teams</button>
+        <button onClick={props.onJsonl}><Import size={18} /> Import JSONL Backup</button>
+        <button onClick={props.onHtml}><FileText size={18} /> Import HTML Export</button>
+        <button onClick={props.onDemo}><Sparkles size={18} /> Load Demo Data</button>
+      </div>
+    </section>
+  );
+}
+
+function MessageTimeline({ messages, onOpenExternal }: { messages: ArchiveMessage[]; onOpenExternal(url: string): void }): ReactElement {
+  let lastDay = "";
+  return (
+    <section className="timeline">
+      {messages.map((message) => {
+        const day = formatDay(message.createdAt);
+        const showDay = day !== lastDay;
+        lastDay = day;
+        return (
+          <div key={`${message.conversationId}:${message.id}`}>
+            {showDay && <div className="date-separator"><span>{day}</span></div>}
+            <article className={`message ${message.importance === "high" || message.importance === "urgent" ? "important" : ""} ${message.deletedAt ? "deleted" : ""}`}>
+              <div className="message-avatar">{initials(message.senderName)}</div>
+              <div className="message-body">
+                <div className="message-meta">
+                  <strong>{message.senderName}</strong>
+                  <time>{formatTime(message.createdAt)}</time>
+                  {message.editedAt && <span>Edited</span>}
+                  {message.deletedAt && <span>Deleted</span>}
+                  {message.importance && message.importance !== "normal" && <em>{message.importance}</em>}
+                </div>
+                <div
+                  className="message-content"
+                  dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(message.deletedAt ? "<i>Message deleted</i>" : message.bodyHtml || message.bodyText) }}
+                />
+                {message.attachments.length > 0 && (
+                  <div className="attachments">
+                    {message.attachments.map((attachment) => (
+                      <button key={attachment.id} onClick={() => attachment.url && onOpenExternal(attachment.url)}>
+                        <Paperclip size={15} />
+                        {attachment.name}
+                        {attachment.url && <Link size={13} />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </article>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
+function ExtractionPanel(props: {
+  options: ExtractionOptions;
+  setOptions(options: ExtractionOptions): void;
+  progress: ExtractionProgress | null;
+  extracting: boolean;
+  onClose(): void;
+  onStart(): void;
+}): ReactElement {
+  return (
+    <div className="modal-backdrop">
+      <section className="extract-panel">
+        <header>
+          <div>
+            <p className="eyebrow">Microsoft Graph</p>
+            <h2>Extract chats</h2>
+          </div>
+          <button className="icon-button" onClick={props.onClose}>x</button>
+        </header>
+        <label>Client ID<input value={props.options.clientId} onChange={(event) => props.setOptions({ ...props.options, clientId: event.target.value })} /></label>
+        <label>Tenant<input value={props.options.tenantId} onChange={(event) => props.setOptions({ ...props.options, tenantId: event.target.value })} /></label>
+        <label>Scopes<input value={props.options.scopes} onChange={(event) => props.setOptions({ ...props.options, scopes: event.target.value })} /></label>
+        {props.progress?.deviceCode && (
+          <div className="device-code">
+            <strong>{props.progress.deviceCode.userCode}</strong>
+            <span>{props.progress.deviceCode.verificationUri}</span>
+            <p>{props.progress.deviceCode.message}</p>
+          </div>
+        )}
+        {props.progress && (
+          <div className="progress-card">
+            <span>{props.progress.phase}</span>
+            <p>{props.progress.message}</p>
+            {props.progress.total && <progress value={props.progress.current ?? 0} max={props.progress.total} />}
+          </div>
+        )}
+        <button className="primary wide" disabled={props.extracting} onClick={props.onStart}>
+          {props.extracting ? <Loader2 className="spin" size={18} /> : <Download size={18} />}
+          Start extraction
+        </button>
+      </section>
+    </div>
+  );
+}
+
+function initials(value: string): string {
+  return value.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "A";
+}
+
+function formatShortDate(value: string | null): string {
+  if (!value) return "";
+  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(value));
+}
+
+function formatDay(value: string | null): string {
+  if (!value) return "Undated";
+  return new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(new Date(value));
+}
+
+function formatTime(value: string | null): string {
+  if (!value) return "";
+  return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(value));
+}

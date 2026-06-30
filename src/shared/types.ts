@@ -1,0 +1,112 @@
+export type ConversationType = "oneOnOne" | "group" | "meeting" | "unknown";
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  type: ConversationType;
+  source: string;
+  lastMessageAt: string | null;
+  lastMessagePreview: string | null;
+  messageCount: number;
+  participantCount: number;
+}
+
+export interface AttachmentRecord {
+  id: number;
+  messageId: string;
+  name: string;
+  url: string | null;
+  contentType: string | null;
+  localPath: string | null;
+}
+
+export interface ArchiveMessage {
+  id: string;
+  conversationId: string;
+  senderId: string | null;
+  senderName: string;
+  createdAt: string | null;
+  editedAt: string | null;
+  deletedAt: string | null;
+  messageType: string;
+  importance: string | null;
+  bodyHtml: string;
+  bodyText: string;
+  hasAttachments: boolean;
+  attachments: AttachmentRecord[];
+}
+
+export interface ArchiveStats {
+  conversations: number;
+  messages: number;
+  attachments: number;
+  backupRoot: string;
+  databasePath: string;
+}
+
+export interface SearchResult {
+  conversationId: string;
+  conversationTitle: string;
+  messageId: string;
+  senderName: string;
+  createdAt: string | null;
+  snippet: string;
+}
+
+export interface MessageFilters {
+  query?: string;
+  sender?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  hasAttachments?: boolean;
+  showDeleted?: boolean;
+  showEdited?: boolean;
+}
+
+export interface DeviceCodeInfo {
+  message: string;
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+}
+
+export interface ExtractionProgress {
+  phase: "auth" | "account" | "chats" | "members" | "messages" | "assets" | "import" | "done" | "error";
+  message: string;
+  current?: number;
+  total?: number;
+  chatTitle?: string;
+  error?: string;
+  deviceCode?: DeviceCodeInfo;
+}
+
+export interface ExtractionOptions {
+  clientId: string;
+  tenantId: string;
+  scopes: string;
+  includeInlineImages: boolean;
+}
+
+export interface ImportResult {
+  conversations: number;
+  messages: number;
+  attachments: number;
+  errors: string[];
+}
+
+export interface AppSnapshot {
+  stats: ArchiveStats;
+  conversations: ConversationSummary[];
+}
+
+export interface TeamsArchiveApi {
+  getSnapshot(): Promise<AppSnapshot>;
+  getMessages(conversationId: string, filters?: MessageFilters): Promise<ArchiveMessage[]>;
+  search(query: string): Promise<SearchResult[]>;
+  startExtraction(options: ExtractionOptions): Promise<ImportResult>;
+  importJsonlDirectory(): Promise<ImportResult | null>;
+  importHtmlDirectory(): Promise<ImportResult | null>;
+  seedDemoData(): Promise<ImportResult>;
+  openExternal(url: string): Promise<void>;
+  onExtractionProgress(callback: (progress: ExtractionProgress) => void): () => void;
+}
