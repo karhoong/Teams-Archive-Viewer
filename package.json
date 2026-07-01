@@ -10,7 +10,7 @@
     "rebuild:native": "electron-builder install-app-deps",
     "rebuild:node": "npm rebuild better-sqlite3",
     "postinstall": "electron-builder install-app-deps",
-    "test": "npm run rebuild:node && vitest run",
+    "test": "node scripts/test-and-restore-native.mjs",
     "preview": "electron-vite preview",
     "dist": "npm run build && electron-builder",
     "dist:dir": "npm run build && electron-builder --dir",
