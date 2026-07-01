@@ -144,6 +144,7 @@ export default function App(): ReactElement {
           <div>
             <p className="eyebrow">Read-only backup</p>
             <h1>{activeView === "search" ? "Search" : activeView === "storage" ? "Storage" : "Chats"}</h1>
+            {activeView === "chats" && <span className="sidebar-subtitle">{conversations.length} chats · {snapshot?.stats.messages ?? 0} messages</span>}
           </div>
           <button className="icon-button" onClick={() => setShowExtract(true)} title="Extract from Microsoft">
             <Download size={18} />
@@ -197,7 +198,7 @@ export default function App(): ReactElement {
                 <div className="large-avatar">{initials(selected?.title ?? "Archive")}</div>
                 <div>
                   <h2>{selected?.title ?? "Select a chat"}</h2>
-                  <p><Users size={15} /> {selected?.participantCount ?? 0} participants · {selected?.messageCount ?? 0} messages</p>
+                  <p><Users size={15} /> {selected ? conversationTypeLabel(selected.type) : "Archive"} · {selected?.participantCount ?? 0} participants · {selected?.messageCount ?? 0} messages</p>
                 </div>
               </div>
               <div className="header-actions">
@@ -287,6 +288,10 @@ function ConversationList(props: { conversations: ConversationSummary[]; selecte
             <div className="conversation-title-row">
               <strong>{conversation.title}</strong>
               <time>{formatShortDate(conversation.lastMessageAt)}</time>
+            </div>
+            <div className="conversation-meta-row">
+              <small>{conversationTypeLabel(conversation.type)}</small>
+              <small>{conversation.messageCount} messages</small>
             </div>
             <span>{conversation.lastMessagePreview || `${conversation.messageCount} archived messages`}</span>
           </div>
@@ -387,7 +392,7 @@ function MessageTimeline({ messages, onOpenExternal }: { messages: ArchiveMessag
                 </div>
                 <div
                   className="message-content"
-                  dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(message.deletedAt ? "<i>Message deleted</i>" : message.bodyHtml || message.bodyText) }}
+                  dangerouslySetInnerHTML={{ __html: sanitizeMessageHtml(message.deletedAt ? "<i>Message deleted</i>" : message.bodyHtml || message.bodyText) }}
                 />
                 {message.attachments.length > 0 && (
                   <div className="attachments">
@@ -455,6 +460,23 @@ function ExtractionPanel(props: {
 
 function initials(value: string): string {
   return value.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "A";
+}
+
+function sanitizeMessageHtml(value: string): string {
+  const sanitized = DOMPurify.sanitize(value);
+  const document = new DOMParser().parseFromString(`<div>${sanitized}</div>`, "text/html");
+  for (const image of Array.from(document.querySelectorAll("img"))) {
+    const src = image.getAttribute("src") ?? "";
+    if (!/^(data:|blob:|file:)/i.test(src)) image.remove();
+  }
+  return document.body.firstElementChild?.innerHTML ?? "";
+}
+
+function conversationTypeLabel(value: ConversationSummary["type"]): string {
+  if (value === "oneOnOne") return "Direct chat";
+  if (value === "group") return "Group chat";
+  if (value === "meeting") return "Meeting chat";
+  return "Chat";
 }
 
 function formatShortDate(value: string | null): string {
