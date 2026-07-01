@@ -9,6 +9,7 @@ const api: TeamsArchiveApi = {
   importJsonlDirectory: () => ipcRenderer.invoke("archive:importJsonlDirectory"),
   importHtmlDirectory: () => ipcRenderer.invoke("archive:importHtmlDirectory"),
   seedDemoData: () => ipcRenderer.invoke("archive:seedDemoData"),
+  resetArchive: () => ipcRenderer.invoke("archive:reset"),
   openExternal: (url: string) => ipcRenderer.invoke("archive:openExternal", url),
   onExtractionProgress: (callback: (progress: ExtractionProgress) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, progress: ExtractionProgress) => callback(progress);

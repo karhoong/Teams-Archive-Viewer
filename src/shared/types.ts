@@ -107,6 +107,7 @@ export interface TeamsArchiveApi {
   importJsonlDirectory(): Promise<ImportResult | null>;
   importHtmlDirectory(): Promise<ImportResult | null>;
   seedDemoData(): Promise<ImportResult>;
+  resetArchive(): Promise<ImportResult>;
   openExternal(url: string): Promise<void>;
   onExtractionProgress(callback: (progress: ExtractionProgress) => void): () => void;
 }

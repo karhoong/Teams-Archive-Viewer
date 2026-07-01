@@ -26,6 +26,20 @@ describe("ArchiveStore", () => {
     expect(store.search("backup").length).toBeGreaterThan(0);
   });
 
+  it("resets indexed archive data and local backups", () => {
+    store.seedDemoData();
+    fs.writeFileSync(path.join(store.backupRoot, "sample.jsonl"), "{}\n");
+
+    const result = store.resetArchive();
+
+    expect(result.errors).toEqual([]);
+    expect(store.getStats().conversations).toBe(0);
+    expect(store.getStats().messages).toBe(0);
+    expect(store.search("backup")).toEqual([]);
+    expect(fs.existsSync(store.backupRoot)).toBe(true);
+    expect(fs.existsSync(path.join(store.backupRoot, "sample.jsonl"))).toBe(false);
+  });
+
   it("imports jsonl graph exports", () => {
     const backup = path.join(dir, "jsonl");
     fs.mkdirSync(backup);

@@ -280,6 +280,23 @@ export class ArchiveStore {
     return { conversations: files.length, messages: this.getStats().messages, attachments: this.getStats().attachments, errors };
   }
 
+  resetArchive(): ImportResult {
+    this.db.transaction(() => {
+      this.db.exec(`
+        DELETE FROM message_fts;
+        DELETE FROM attachments;
+        DELETE FROM messages;
+        DELETE FROM participants;
+        DELETE FROM conversations;
+      `);
+    })();
+
+    fs.rmSync(this.backupRoot, { recursive: true, force: true });
+    fs.mkdirSync(this.backupRoot, { recursive: true });
+
+    return { conversations: 0, messages: 0, attachments: 0, errors: [] };
+  }
+
   seedDemoData(): ImportResult {
     const now = new Date();
     const chat: GraphChat = { id: "demo-chat", topic: "Project Handover", chatType: "group", createdDateTime: new Date(now.getTime() - 86400000).toISOString(), lastUpdatedDateTime: now.toISOString() };

@@ -12,6 +12,7 @@ import {
   Loader2,
   MessageSquare,
   Paperclip,
+  RotateCcw,
   Search,
   ShieldCheck,
   Sparkles,
@@ -22,6 +23,7 @@ import type { ReactElement } from "react";
 import type {
   ArchiveMessage,
   AppSnapshot,
+  ConversationSummary,
   ExtractionOptions,
   ExtractionProgress,
   MessageFilters,
@@ -35,9 +37,12 @@ const defaultExtraction: ExtractionOptions = {
   includeInlineImages: true
 };
 
+type ActiveView = "chats" | "search" | "storage";
+
 export default function App(): ReactElement {
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [activeView, setActiveView] = useState<ActiveView>("chats");
   const [messages, setMessages] = useState<ArchiveMessage[]>([]);
   const [query, setQuery] = useState("");
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
@@ -48,10 +53,11 @@ export default function App(): ReactElement {
   const [extractionOptions, setExtractionOptions] = useState(defaultExtraction);
   const [notice, setNotice] = useState<string | null>(null);
 
-  async function refresh(): Promise<void> {
+  async function refresh(preferredConversationId = selectedId): Promise<void> {
     const next = await window.teamsArchive.getSnapshot();
     setSnapshot(next);
-    if (!selectedId && next.conversations.length > 0) setSelectedId(next.conversations[0].id);
+    const preferredExists = next.conversations.some((conversation) => conversation.id === preferredConversationId);
+    setSelectedId(preferredExists ? preferredConversationId : next.conversations[0]?.id ?? null);
   }
 
   useEffect(() => {
@@ -94,6 +100,21 @@ export default function App(): ReactElement {
     await refresh();
   }
 
+  async function resetArchive(): Promise<void> {
+    const confirmed = window.confirm("Clear all indexed chats and local backups? This cannot be undone.");
+    if (!confirmed) return;
+    await window.teamsArchive.resetArchive();
+    setSelectedId(null);
+    setMessages([]);
+    setQuery("");
+    setSearchResults([]);
+    setFilters({});
+    setProgress(null);
+    setActiveView("chats");
+    await refresh(null);
+    setNotice("Archive reset. Ready for a new extraction or import.");
+  }
+
   async function startExtraction(): Promise<void> {
     setExtracting(true);
     setProgress({ phase: "auth", message: "Preparing Microsoft sign-in..." });
@@ -113,62 +134,57 @@ export default function App(): ReactElement {
     <div className="app-shell">
       <nav className="rail">
         <div className="rail-mark"><Archive size={23} /></div>
-        <button className="rail-button active" title="Chats"><MessageSquare size={21} /></button>
-        <button className="rail-button" title="Search"><Search size={21} /></button>
-        <button className="rail-button" title="Storage"><HardDrive size={21} /></button>
+        <button className={`rail-button ${activeView === "chats" ? "active" : ""}`} onClick={() => setActiveView("chats")} title="Chats"><MessageSquare size={21} /></button>
+        <button className={`rail-button ${activeView === "search" ? "active" : ""}`} onClick={() => setActiveView("search")} title="Search"><Search size={21} /></button>
+        <button className={`rail-button ${activeView === "storage" ? "active" : ""}`} onClick={() => setActiveView("storage")} title="Storage"><HardDrive size={21} /></button>
       </nav>
 
       <aside className="sidebar">
         <div className="sidebar-header">
           <div>
             <p className="eyebrow">Read-only backup</p>
-            <h1>Chats</h1>
+            <h1>{activeView === "search" ? "Search" : activeView === "storage" ? "Storage" : "Chats"}</h1>
           </div>
           <button className="icon-button" onClick={() => setShowExtract(true)} title="Extract from Microsoft">
             <Download size={18} />
           </button>
         </div>
 
-        <div className="search-box">
-          <Search size={17} />
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search archive" />
-        </div>
+        {activeView === "storage" ? (
+          <StoragePanel
+            snapshot={snapshot}
+            onExtract={() => setShowExtract(true)}
+            onJsonl={() => runImport("jsonl")}
+            onHtml={() => runImport("html")}
+            onDemo={runSeed}
+            onReset={resetArchive}
+          />
+        ) : (
+          <>
+            <div className="search-box">
+              <Search size={17} />
+              <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search archive" />
+            </div>
 
-        {query && (
-          <div className="search-results">
-            <p className="section-label">Search results</p>
-            {searchResults.slice(0, 8).map((result) => (
-              <button key={`${result.conversationId}:${result.messageId}`} onClick={() => setSelectedId(result.conversationId)}>
-                <span>{result.conversationTitle}</span>
-                <small dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(result.snippet) }} />
-              </button>
-            ))}
-          </div>
+            {activeView === "search" ? (
+              <SearchPanel
+                query={query}
+                searchResults={searchResults}
+                onSelect={(conversationId) => {
+                  setSelectedId(conversationId);
+                  setActiveView("chats");
+                }}
+              />
+            ) : (
+              <ConversationList conversations={conversations} selectedId={selectedId} onSelect={setSelectedId} />
+            )}
+
+            <div className="storage-card">
+              <ShieldCheck size={18} />
+              <span>{snapshot?.stats.messages ?? 0} messages stored locally</span>
+            </div>
+          </>
         )}
-
-        <div className="conversation-list">
-          {conversations.map((conversation) => (
-            <button
-              key={conversation.id}
-              className={`conversation-card ${conversation.id === selectedId ? "selected" : ""}`}
-              onClick={() => setSelectedId(conversation.id)}
-            >
-              <div className="avatar-stack">{initials(conversation.title)}</div>
-              <div className="conversation-copy">
-                <div className="conversation-title-row">
-                  <strong>{conversation.title}</strong>
-                  <time>{formatShortDate(conversation.lastMessageAt)}</time>
-                </div>
-                <span>{conversation.lastMessagePreview || `${conversation.messageCount} archived messages`}</span>
-              </div>
-            </button>
-          ))}
-        </div>
-
-        <div className="storage-card">
-          <ShieldCheck size={18} />
-          <span>{snapshot?.stats.messages ?? 0} messages stored locally</span>
-        </div>
       </aside>
 
       <main className="content">
@@ -227,6 +243,106 @@ export default function App(): ReactElement {
       )}
 
       {notice && <button className="toast" onClick={() => setNotice(null)}>{notice}</button>}
+    </div>
+  );
+}
+
+function SearchPanel(props: { query: string; searchResults: SearchResult[]; onSelect(conversationId: string): void }): ReactElement {
+  if (!props.query.trim()) {
+    return (
+      <div className="sidebar-body">
+        <p className="empty-list">Type in the search box to find messages, senders, chat names, and attachments.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="sidebar-body">
+      <div className="search-results expanded">
+        <p className="section-label">{props.searchResults.length} results</p>
+        {props.searchResults.map((result) => (
+          <button key={`${result.conversationId}:${result.messageId}`} onClick={() => props.onSelect(result.conversationId)}>
+            <span>{result.conversationTitle}</span>
+            <small>{result.senderName} · {formatShortDate(result.createdAt)}</small>
+            <small dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(result.snippet) }} />
+          </button>
+        ))}
+        {props.searchResults.length === 0 && <p className="empty-list compact">No matches found.</p>}
+      </div>
+    </div>
+  );
+}
+
+function ConversationList(props: { conversations: ConversationSummary[]; selectedId: string | null; onSelect(conversationId: string): void }): ReactElement {
+  return (
+    <div className="conversation-list">
+      {props.conversations.map((conversation) => (
+        <button
+          key={conversation.id}
+          className={`conversation-card ${conversation.id === props.selectedId ? "selected" : ""}`}
+          onClick={() => props.onSelect(conversation.id)}
+        >
+          <div className="avatar-stack">{initials(conversation.title)}</div>
+          <div className="conversation-copy">
+            <div className="conversation-title-row">
+              <strong>{conversation.title}</strong>
+              <time>{formatShortDate(conversation.lastMessageAt)}</time>
+            </div>
+            <span>{conversation.lastMessagePreview || `${conversation.messageCount} archived messages`}</span>
+          </div>
+        </button>
+      ))}
+      {props.conversations.length === 0 && <p className="empty-list">No chats loaded yet.</p>}
+    </div>
+  );
+}
+
+function StoragePanel(props: {
+  snapshot: AppSnapshot | null;
+  onExtract(): void;
+  onJsonl(): void;
+  onHtml(): void;
+  onDemo(): void;
+  onReset(): void;
+}): ReactElement {
+  const stats = props.snapshot?.stats;
+  return (
+    <div className="storage-panel">
+      <div className="storage-stat">
+        <ShieldCheck size={18} />
+        <div>
+          <strong>{stats?.messages ?? 0}</strong>
+          <span>messages stored locally</span>
+        </div>
+      </div>
+      <div className="storage-stat">
+        <Users size={18} />
+        <div>
+          <strong>{stats?.conversations ?? 0}</strong>
+          <span>conversations indexed</span>
+        </div>
+      </div>
+      <div className="storage-stat">
+        <Paperclip size={18} />
+        <div>
+          <strong>{stats?.attachments ?? 0}</strong>
+          <span>attachments referenced</span>
+        </div>
+      </div>
+
+      <div className="storage-paths">
+        <p className="section-label">Local storage</p>
+        <span>{stats?.backupRoot ?? "Backup folder not created yet"}</span>
+        <span>{stats?.databasePath ?? "Database not created yet"}</span>
+      </div>
+
+      <div className="sidebar-actions">
+        <button className="primary" onClick={props.onExtract}><Download size={17} /> Extract from Microsoft</button>
+        <button onClick={props.onJsonl}><FileJson size={17} /> Import JSONL</button>
+        <button onClick={props.onHtml}><FileText size={17} /> Import HTML</button>
+        <button onClick={props.onDemo}><Sparkles size={17} /> Load Demo</button>
+        <button className="danger" onClick={props.onReset}><RotateCcw size={17} /> Reset Archive</button>
+      </div>
     </div>
   );
 }

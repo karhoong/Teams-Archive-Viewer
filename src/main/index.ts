@@ -61,6 +61,7 @@ function registerIpc(): void {
   ipcMain.handle("archive:getMessages", (_event, conversationId: string, filters = {}) => store.getMessages(conversationId, filters));
   ipcMain.handle("archive:search", (_event, query: string) => store.search(query));
   ipcMain.handle("archive:seedDemoData", () => store.seedDemoData());
+  ipcMain.handle("archive:reset", () => store.resetArchive());
 
   ipcMain.handle("archive:importJsonlDirectory", async () => {
     const result = await dialog.showOpenDialog({ properties: ["openDirectory"], title: "Select JSONL backup folder" });

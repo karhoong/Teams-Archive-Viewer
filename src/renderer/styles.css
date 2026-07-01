@@ -111,6 +111,13 @@ h2 { font-size: 22px; }
   width: 100%;
 }
 
+.sidebar-body {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  padding: 0 10px 10px;
+}
+
 .conversation-list {
   overflow: auto;
   padding: 0 10px 10px;
@@ -158,12 +165,21 @@ h2 { font-size: 22px; }
   border-radius: 8px;
   border: 1px solid #dedde8;
 }
+.search-results.expanded { margin: 0; }
 .section-label { margin: 0 0 6px; color: #686579; font-size: 12px; font-weight: 700; }
 .search-results button { display: block; width: 100%; border: 0; background: transparent; text-align: left; padding: 7px; border-radius: 5px; }
 .search-results button:hover { background: #f4f3fb; }
 .search-results span, .search-results small { display: block; }
 .search-results small { color: #686579; margin-top: 2px; }
 mark { background: #fff0a8; border-radius: 3px; }
+
+.empty-list {
+  margin: 12px;
+  color: #686579;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.empty-list.compact { margin: 10px 7px 4px; }
 
 .storage-card {
   margin: 12px;
@@ -176,6 +192,49 @@ mark { background: #fff0a8; border-radius: 3px; }
   align-items: center;
   gap: 8px;
   font-size: 13px;
+}
+
+.storage-panel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.storage-stat, .storage-paths {
+  border: 1px solid #dedde8;
+  background: #fff;
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.storage-stat {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 9px;
+  color: #4b4b5f;
+}
+.storage-stat strong {
+  display: block;
+  color: #252231;
+  font-size: 20px;
+  line-height: 1;
+}
+.storage-stat span, .storage-paths span {
+  display: block;
+  color: #686579;
+  font-size: 12px;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+.sidebar-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .content {
@@ -193,7 +252,7 @@ mark { background: #fff0a8; border-radius: 3px; }
 .chat-title-block { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .chat-title-block p { margin: 5px 0 0; display: flex; align-items: center; gap: 5px; }
 .header-actions { display: flex; gap: 8px; }
-.header-actions button, .empty-actions button, .filters label, .attachments button, .primary, .extract-panel button {
+.header-actions button, .empty-actions button, .filters label, .attachments button, .primary, .extract-panel button, .sidebar-actions button {
   border: 1px solid #d9d8e6;
   background: #fff;
   color: #343042;
@@ -209,6 +268,16 @@ mark { background: #fff0a8; border-radius: 3px; }
   background: #6264a7;
   color: white;
   border-color: #6264a7;
+}
+.sidebar-actions .primary {
+  background: #6264a7;
+  color: white;
+  border-color: #6264a7;
+}
+.sidebar-actions .danger {
+  border-color: #f0c7cb;
+  background: #fff5f6;
+  color: #a4262c;
 }
 .wide { width: 100%; }
 
