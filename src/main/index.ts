@@ -251,6 +251,7 @@ function registerIpc(): void {
   ipcMain.handle("archive:getMessagePage", (_event, conversationId: string, request = {}) => store.getMessagePage(conversationId, request));
   ipcMain.handle("archive:getConversationSenders", (_event, conversationId: string) => store.getConversationSenders(conversationId));
   ipcMain.handle("archive:getConversationParticipants", (_event, conversationId: string) => store.getConversationParticipants(conversationId));
+  ipcMain.handle("archive:getConversationAttachments", (_event, conversationId: string) => store.getConversationAttachments(conversationId));
   ipcMain.handle("archive:setCurrentUser", (_event, user) => store.setCurrentUser(user));
   ipcMain.handle("archive:search", (_event, query: string) => store.search(query));
   ipcMain.handle("archive:findInConversation", (_event, conversationId: string, query: string, filters = {}) => store.findInConversation(conversationId, query, filters));

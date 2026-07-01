@@ -113,13 +113,13 @@ describe("ArchiveStore", () => {
 
   it("persists the configured current user", () => {
     expect(store.getCurrentUser()).toBeNull();
-    store.setCurrentUser({ userId: "u1", displayName: "Ava", email: "ava@example.invalid" });
-    expect(store.getCurrentUser()).toEqual({ userId: "u1", displayName: "Ava", email: "ava@example.invalid" });
+    store.setCurrentUser({ userId: "u1", displayName: "Ava", email: "ava@example.invalid", avatarUrl: "archive-file://local/avatar" });
+    expect(store.getCurrentUser()).toEqual({ userId: "u1", displayName: "Ava", email: "ava@example.invalid", avatarUrl: "archive-file://local/avatar" });
 
     store.close();
     store = new ArchiveStore(dir);
 
-    expect(store.getCurrentUser()).toEqual({ userId: "u1", displayName: "Ava", email: "ava@example.invalid" });
+    expect(store.getCurrentUser()).toEqual({ userId: "u1", displayName: "Ava", email: "ava@example.invalid", avatarUrl: "archive-file://local/avatar" });
     store.setCurrentUser(null);
     expect(store.getCurrentUser()).toBeNull();
   });

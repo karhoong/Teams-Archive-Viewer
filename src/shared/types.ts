@@ -142,6 +142,7 @@ export interface CurrentUser {
   userId: string | null;
   displayName: string;
   email: string | null;
+  avatarUrl?: string | null;
 }
 
 export interface AppSnapshot {
@@ -156,6 +157,7 @@ export interface TeamsArchiveApi {
   getMessagePage(conversationId: string, request?: MessagePageRequest): Promise<MessagePage>;
   getConversationSenders(conversationId: string): Promise<string[]>;
   getConversationParticipants(conversationId: string): Promise<ParticipantRecord[]>;
+  getConversationAttachments(conversationId: string): Promise<AttachmentRecord[]>;
   setCurrentUser(user: CurrentUser | null): Promise<CurrentUser | null>;
   search(query: string): Promise<SearchResult[]>;
   findInConversation(conversationId: string, query: string, filters?: MessageFilters): Promise<ConversationFindResult>;

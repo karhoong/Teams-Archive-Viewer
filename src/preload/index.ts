@@ -7,6 +7,7 @@ const api: TeamsArchiveApi = {
   getMessagePage: (conversationId: string, request?: MessagePageRequest) => ipcRenderer.invoke("archive:getMessagePage", conversationId, request),
   getConversationSenders: (conversationId: string) => ipcRenderer.invoke("archive:getConversationSenders", conversationId),
   getConversationParticipants: (conversationId: string) => ipcRenderer.invoke("archive:getConversationParticipants", conversationId),
+  getConversationAttachments: (conversationId: string) => ipcRenderer.invoke("archive:getConversationAttachments", conversationId),
   setCurrentUser: (user: CurrentUser | null) => ipcRenderer.invoke("archive:setCurrentUser", user),
   search: (query: string) => ipcRenderer.invoke("archive:search", query),
   findInConversation: (conversationId: string, query: string, filters?: MessageFilters) => ipcRenderer.invoke("archive:findInConversation", conversationId, query, filters),

@@ -29,6 +29,7 @@ import type { MouseEvent, ReactElement } from "react";
 import type {
   ArchiveMessage,
   AppSnapshot,
+  AttachmentRecord,
   ConversationSummary,
   CurrentUser,
   ExtractionOptions,
@@ -49,13 +50,17 @@ const defaultExtraction: ExtractionOptions = {
 const messagePageSize = 80;
 
 type ActiveView = "chats" | "search" | "storage";
+type ChatTab = "chat" | "shared";
 type ImageViewerState = { source: string; name: string };
 
 export default function App(): ReactElement {
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<ActiveView>("chats");
+  const [chatTab, setChatTab] = useState<ChatTab>("chat");
+  const [showChatSearch, setShowChatSearch] = useState(false);
   const [messages, setMessages] = useState<ArchiveMessage[]>([]);
+  const [sharedAttachments, setSharedAttachments] = useState<AttachmentRecord[]>([]);
   const [messageCursor, setMessageCursor] = useState<string | null>(null);
   const [hasOlderMessages, setHasOlderMessages] = useState(false);
   const [messageTotal, setMessageTotal] = useState(0);
@@ -106,6 +111,7 @@ export default function App(): ReactElement {
       setMessageCursor(null);
       setHasOlderMessages(false);
       setMessageTotal(0);
+      setSharedAttachments([]);
       setSenders([]);
       setParticipants([]);
       resetChatFind();
@@ -128,6 +134,9 @@ export default function App(): ReactElement {
     });
     window.teamsArchive.getConversationParticipants(selectedId).then((nextParticipants) => {
       if (!cancelled) setParticipants(nextParticipants);
+    });
+    window.teamsArchive.getConversationAttachments(selectedId).then((nextAttachments) => {
+      if (!cancelled) setSharedAttachments(nextAttachments);
     });
 
     return () => { cancelled = true; };
@@ -362,6 +371,7 @@ export default function App(): ReactElement {
                 selectedId={selectedId}
                 onSelect={(conversationId) => {
                   setSelectedId(conversationId);
+                  setChatTab("chat");
                   setFocusedMessageId(null);
                   resetChatFind();
                 }}
@@ -382,85 +392,114 @@ export default function App(): ReactElement {
         ) : (
           <>
             <header className="chat-header">
-              <div className="chat-title-block">
-                <Avatar className="large-avatar" name={selected?.title ?? "Archive"} url={selected?.avatarUrl ?? null} />
-                <div>
-                  <h2>{selected?.title ?? "Select a chat"}</h2>
-                  <div className="chat-subtitle">
-                    <span>{selected ? conversationTypeLabel(selected.type) : "Archive"}</span>
-                    <button disabled={!selected} onClick={() => setShowParticipants(true)}><Users size={15} /> {selected?.participantCount ?? 0} participants</button>
-                    <span>{selected?.messageCount ?? 0} messages</span>
+              <div className="teams-chat-bar">
+                <div className="chat-title-block">
+                  <Avatar className="large-avatar" name={selected?.title ?? "Archive"} url={selected?.avatarUrl ?? null} />
+                  <div className="chat-heading">
+                    <button className="chat-name-button" disabled={!selected} onClick={() => setShowParticipants(true)} title="View participants">
+                      <h2>{selected?.title ?? "Select a chat"}</h2>
+                      <Users size={15} />
+                      <span>{selected?.participantCount ?? 0}</span>
+                    </button>
+                    <nav className="chat-tabs" aria-label="Chat sections">
+                      <button className={chatTab === "chat" ? "active" : ""} onClick={() => setChatTab("chat")}>Chat</button>
+                      <button className={chatTab === "shared" ? "active" : ""} onClick={() => setChatTab("shared")}>Shared</button>
+                    </nav>
                   </div>
                 </div>
-              </div>
-              <div className="header-actions">
-                <button onClick={() => setShowCurrentUser(true)}><Users size={16} /> {currentUser?.displayName ?? "Current User"}</button>
-                <button onClick={() => runImport("jsonl")}><FileJson size={16} /> Import JSONL</button>
-                <button onClick={() => runImport("html")}><FileText size={16} /> Import HTML</button>
+                <div className="chat-header-tools">
+                  <button className="current-user-button" onClick={() => setShowCurrentUser(true)} title={currentUser?.displayName ?? "Set current user"}>
+                    <Avatar className="current-user-avatar" name={currentUser?.displayName ?? "Me"} url={currentUser?.avatarUrl ?? null} />
+                  </button>
+                  <button className={`chat-search-toggle ${showChatSearch ? "active" : ""}`} onClick={() => setShowChatSearch((value) => !value)} title="Find in chat">
+                    <Search size={18} />
+                  </button>
+                </div>
               </div>
             </header>
 
-            <section className="filters">
-              <label>
-                <Filter size={15} />
-                <select value={filters.sender ?? ""} onChange={(event) => setFilters({ ...filters, sender: event.target.value || undefined })}>
-                  <option value="">All senders</option>
-                  {senders.map((sender) => <option key={sender} value={sender}>{sender}</option>)}
-                </select>
-              </label>
-              <label><CalendarDays size={15} /><input type="date" onChange={(event) => setFilters({ ...filters, dateFrom: event.target.value || undefined })} /></label>
-              <label><CalendarDays size={15} /><input type="date" onChange={(event) => setFilters({ ...filters, dateTo: event.target.value || undefined })} /></label>
-              <label className="check"><input type="checkbox" onChange={(event) => setFilters({ ...filters, hasAttachments: event.target.checked || undefined })} /> Attachments</label>
-              <label className="check"><input type="checkbox" onChange={(event) => setFilters({ ...filters, showEdited: event.target.checked || undefined })} /> Edited</label>
-              <label className="check"><input type="checkbox" onChange={(event) => setFilters({ ...filters, showDeleted: event.target.checked || undefined })} /> Deleted</label>
-              <div className="chat-find">
-                <Search size={15} />
-                <input
-                  value={chatFindQuery}
-                  onChange={(event) => {
-                    const nextQuery = event.target.value;
-                    setChatFindQuery(nextQuery);
-                    if (!nextQuery.trim()) {
-                      setChatFindCommittedQuery("");
-                      setChatFindMatches([]);
-                      setActiveFindIndex(0);
-                      setFocusedMessageId(null);
-                    }
-                  }}
-                  onBlur={() => {
-                    if (chatFindQuery.trim() && chatFindQuery.trim() !== chatFindCommittedQuery) void runChatFind();
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key !== "Enter") return;
-                    event.preventDefault();
-                    void runChatFind();
-                  }}
-                  placeholder="Find in chat"
-                />
-                <span>{chatFindCounter}</span>
-                <button disabled={chatFindMatches.length === 0 || chatFindDirty || chatFindLoading} onClick={() => moveFindMatch(-1)} title="Previous match"><ArrowUp size={15} /></button>
-                <button disabled={chatFindMatches.length === 0 || chatFindDirty || chatFindLoading} onClick={() => moveFindMatch(1)} title="Next match"><ArrowDown size={15} /></button>
-              </div>
-            </section>
+            <div className={`chat-stage ${showChatSearch ? "with-search" : ""}`}>
+              <section className="chat-primary">
+                {chatTab === "chat" ? (
+                  <>
+                    <MessageTimeline
+                      messages={messages}
+                      hasOlderMessages={hasOlderMessages}
+                      loadingMessages={loadingMessages}
+                      loadedCount={loadedMessageCount}
+                      totalCount={messageTotal}
+                      currentUser={currentUser}
+                      findQuery={chatFindCommittedQuery}
+                      activeMessageId={activeFindMessageId}
+                      onLoadOlder={loadOlderMessages}
+                      onOpenFile={openArchiveFile}
+                      onOpenImage={setImageViewer}
+                    />
 
-            <MessageTimeline
-              messages={messages}
-              hasOlderMessages={hasOlderMessages}
-              loadingMessages={loadingMessages}
-              loadedCount={loadedMessageCount}
-              totalCount={messageTotal}
-              currentUser={currentUser}
-              findQuery={chatFindCommittedQuery}
-              activeMessageId={activeFindMessageId}
-              onLoadOlder={loadOlderMessages}
-              onOpenFile={openArchiveFile}
-              onOpenImage={setImageViewer}
-            />
+                    <footer className="composer-readonly">
+                      <span>Archive is read-only</span>
+                      <p>Messages and attachments are preserved for viewing. Sending is disabled.</p>
+                    </footer>
+                  </>
+                ) : (
+                  <SharedPanel
+                    attachments={sharedAttachments}
+                    onOpenFile={openArchiveFile}
+                    onOpenImage={setImageViewer}
+                  />
+                )}
+              </section>
 
-            <footer className="composer-readonly">
-              <span>Archive is read-only</span>
-              <p>Messages and attachments are preserved for viewing. Sending is disabled.</p>
-            </footer>
+              {showChatSearch && (
+                <aside className="chat-search-panel">
+                  <header>
+                    <strong>Find in chat</strong>
+                    <button className="icon-button" onClick={() => setShowChatSearch(false)} title="Close search"><X size={18} /></button>
+                  </header>
+                  <div className="chat-find panel-find">
+                    <Search size={15} />
+                    <input
+                      value={chatFindQuery}
+                      onChange={(event) => {
+                        const nextQuery = event.target.value;
+                        setChatFindQuery(nextQuery);
+                        if (!nextQuery.trim()) {
+                          setChatFindCommittedQuery("");
+                          setChatFindMatches([]);
+                          setActiveFindIndex(0);
+                          setFocusedMessageId(null);
+                        }
+                      }}
+                      onBlur={() => {
+                        if (chatFindQuery.trim() && chatFindQuery.trim() !== chatFindCommittedQuery) void runChatFind();
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key !== "Enter") return;
+                        event.preventDefault();
+                        void runChatFind();
+                      }}
+                      placeholder="Enter a search keyword..."
+                    />
+                    <span>{chatFindCounter}</span>
+                    <button disabled={chatFindMatches.length === 0 || chatFindDirty || chatFindLoading} onClick={() => moveFindMatch(-1)} title="Previous match"><ArrowUp size={15} /></button>
+                    <button disabled={chatFindMatches.length === 0 || chatFindDirty || chatFindLoading} onClick={() => moveFindMatch(1)} title="Next match"><ArrowDown size={15} /></button>
+                  </div>
+                  <div className="search-filter-grid">
+                    <label>
+                      <Filter size={15} />
+                      <select value={filters.sender ?? ""} onChange={(event) => setFilters({ ...filters, sender: event.target.value || undefined })}>
+                        <option value="">All senders</option>
+                        {senders.map((sender) => <option key={sender} value={sender}>{sender}</option>)}
+                      </select>
+                    </label>
+                    <label><CalendarDays size={15} /><input type="date" value={filters.dateFrom ?? ""} onChange={(event) => setFilters({ ...filters, dateFrom: event.target.value || undefined })} /></label>
+                    <label><CalendarDays size={15} /><input type="date" value={filters.dateTo ?? ""} onChange={(event) => setFilters({ ...filters, dateTo: event.target.value || undefined })} /></label>
+                    <label className="check"><input type="checkbox" checked={Boolean(filters.hasAttachments)} onChange={(event) => setFilters({ ...filters, hasAttachments: event.target.checked || undefined })} /> Attachments</label>
+                    <button className="clear-filters" onClick={() => setFilters({})}>Clear filters</button>
+                  </div>
+                </aside>
+              )}
+            </div>
           </>
         )}
       </main>
@@ -494,7 +533,8 @@ export default function App(): ReactElement {
             saveCurrentUser({
               userId: participant.userId,
               displayName: participant.displayName,
-              email: participant.email
+              email: participant.email,
+              avatarUrl: participant.avatarUrl
             });
           }}
         />
@@ -693,6 +733,7 @@ function CurrentUserModal(props: {
   const [displayName, setDisplayName] = useState(props.currentUser?.displayName ?? "");
   const [email, setEmail] = useState(props.currentUser?.email ?? "");
   const [userId, setUserId] = useState(props.currentUser?.userId ?? "");
+  const [avatarUrl, setAvatarUrl] = useState(props.currentUser?.avatarUrl ?? "");
 
   function applyParticipant(value: string): void {
     const participant = props.participants.find((item) => String(item.id) === value);
@@ -700,6 +741,7 @@ function CurrentUserModal(props: {
     setDisplayName(participant.displayName);
     setEmail(participant.email ?? "");
     setUserId(participant.userId ?? "");
+    setAvatarUrl(participant.avatarUrl ?? "");
   }
 
   return (
@@ -724,7 +766,7 @@ function CurrentUserModal(props: {
         <label>User ID<input value={userId} onChange={(event) => setUserId(event.target.value)} /></label>
         <div className="modal-actions">
           <button onClick={() => props.onSave(null)}>Clear</button>
-          <button className="primary" onClick={() => props.onSave({ displayName, email: email || null, userId: userId || null })} disabled={!displayName.trim()}>Save</button>
+          <button className="primary" onClick={() => props.onSave({ displayName, email: email || null, userId: userId || null, avatarUrl: avatarUrl || null })} disabled={!displayName.trim()}>Save</button>
         </div>
       </section>
     </div>
@@ -868,6 +910,47 @@ function ImageViewer(props: { image: ImageViewerState; onClose(): void; onSave()
         </div>
       </section>
     </div>
+  );
+}
+
+function SharedPanel(props: {
+  attachments: AttachmentRecord[];
+  onOpenFile(source: string): void;
+  onOpenImage(image: ImageViewerState): void;
+}): ReactElement {
+  return (
+    <section className="shared-panel">
+      <header>
+        <div>
+          <p className="eyebrow">Shared</p>
+          <h3>{props.attachments.length} files</h3>
+        </div>
+      </header>
+      <div className="shared-list">
+        {props.attachments.map((attachment) => {
+          const available = attachment.available && Boolean(attachment.url);
+          return (
+            <button
+              key={attachment.id}
+              className={available ? "" : "unavailable"}
+              disabled={!available}
+              onClick={() => {
+                if (!attachment.url || !available) return;
+                if (isImageAttachment(attachment)) props.onOpenImage({ source: attachment.url, name: attachment.name });
+                else props.onOpenFile(attachment.url);
+              }}
+            >
+              {available ? <Paperclip size={17} /> : <FileWarning size={17} />}
+              <span>
+                <strong>{attachment.name}</strong>
+                <small>{available ? "Available in local backup" : attachment.status ?? "Not available"}</small>
+              </span>
+            </button>
+          );
+        })}
+        {props.attachments.length === 0 && <p className="empty-list">No shared files captured for this chat.</p>}
+      </div>
+    </section>
   );
 }
 

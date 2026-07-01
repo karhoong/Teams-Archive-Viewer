@@ -394,6 +394,19 @@ export class ArchiveStore {
     `).all(conversationId) as ParticipantRecord[];
   }
 
+  getConversationAttachments(conversationId: string): AttachmentRecord[] {
+    const rows = this.db.prepare(`
+      SELECT id, message_id AS messageId, name, url, content_type AS contentType, local_path AS localPath, status
+      FROM attachments
+      WHERE conversation_id = ?
+      ORDER BY name COLLATE NOCASE ASC
+    `).all(conversationId) as Array<Omit<AttachmentRecord, "available">>;
+    return rows.map((attachment) => ({
+      ...attachment,
+      available: Boolean(attachment.localPath && fs.existsSync(attachment.localPath))
+    }));
+  }
+
   getCurrentUser(): CurrentUser | null {
     const row = this.db.prepare("SELECT value FROM settings WHERE key = 'currentUser'").get() as { value: string } | undefined;
     if (!row) return null;
@@ -415,7 +428,8 @@ export class ArchiveStore {
     const currentUser: CurrentUser = {
       userId: safeText(user.userId) || null,
       displayName: safeText(user.displayName),
-      email: safeText(user.email) || null
+      email: safeText(user.email) || null,
+      avatarUrl: safeText(user.avatarUrl) || null
     };
     this.db.prepare(`
       INSERT INTO settings (key, value)
