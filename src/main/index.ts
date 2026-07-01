@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from "electron";
 import path from "node:path";
 import { ArchiveStore } from "./archiveStore";
 import { GraphExtractor } from "./graphExtractor";
@@ -7,7 +7,14 @@ import type { ExtractionOptions } from "../shared/types";
 let mainWindow: BrowserWindow | null = null;
 let store: ArchiveStore;
 
+function getAppIconPath(): string {
+  return path.join(app.getAppPath(), "resources", "app-icon.png");
+}
+
 function createWindow(): void {
+  const appIconPath = getAppIconPath();
+  const appIcon = nativeImage.createFromPath(appIconPath);
+
   mainWindow = new BrowserWindow({
     width: 1320,
     height: 860,
@@ -15,6 +22,7 @@ function createWindow(): void {
     minHeight: 640,
     backgroundColor: "#f5f5f7",
     title: "Teams Archive Viewer",
+    icon: appIconPath,
     webPreferences: {
       preload: path.join(__dirname, "../preload/index.mjs"),
       contextIsolation: true,
@@ -22,6 +30,10 @@ function createWindow(): void {
       sandbox: false
     }
   });
+
+  if (process.platform === "darwin" && !appIcon.isEmpty()) {
+    app.dock?.setIcon(appIcon);
+  }
 
   if (process.env.ELECTRON_RENDERER_URL) {
     mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);

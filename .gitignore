@@ -3,5 +3,6 @@ node_modules/
 dist/
 dist-electron/
 out/
+resources/*.iconset/
 release/
 *.log
