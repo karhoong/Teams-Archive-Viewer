@@ -9,6 +9,7 @@ export interface ConversationSummary {
   lastMessagePreview: string | null;
   messageCount: number;
   participantCount: number;
+  avatarUrl: string | null;
 }
 
 export interface AttachmentRecord {
@@ -39,6 +40,7 @@ export interface ArchiveMessage {
   deletedAt: string | null;
   messageType: string;
   importance: string | null;
+  senderAvatarUrl: string | null;
   bodyHtml: string;
   bodyText: string;
   hasAttachments: boolean;
@@ -76,6 +78,7 @@ export interface MessagePageRequest {
   filters?: MessageFilters;
   limit?: number;
   before?: string | null;
+  aroundMessageId?: string | null;
 }
 
 export interface MessagePage {

@@ -37,6 +37,8 @@ interface GraphMemberEntry {
     email?: string;
     mail?: string;
     userPrincipalName?: string;
+    avatarUrl?: string | null;
+    photoUrl?: string | null;
   };
 }
 
@@ -89,9 +91,25 @@ interface WebBackupFileRecord {
 
 interface LocalAssetRecord {
   name: string;
+  kind?: string;
   contentType: string | null;
+  contentUrl: string;
   localPath: string;
   assetUrl: string;
+}
+
+function mimeTypeFromImagePath(file: string): string {
+  switch (path.extname(file).toLowerCase()) {
+    case ".avif": return "image/avif";
+    case ".bmp": return "image/bmp";
+    case ".gif": return "image/gif";
+    case ".jpg":
+    case ".jpeg": return "image/jpeg";
+    case ".png": return "image/png";
+    case ".svg": return "image/svg+xml";
+    case ".webp": return "image/webp";
+    default: return "image/*";
+  }
 }
 
 export class ArchiveStore {
@@ -109,6 +127,7 @@ export class ArchiveStore {
     this.migrate();
     this.normalizeStoredMessageText();
     this.backfillParticipantsFromMessages();
+    this.applyStoredAvatarFiles();
   }
 
   close(): void {
@@ -240,7 +259,8 @@ export class ArchiveStore {
         c.last_message_at AS lastMessageAt,
         (SELECT m.body_text FROM messages m WHERE m.conversation_id = c.id ORDER BY COALESCE(m.created_at, '') DESC LIMIT 1) AS lastMessagePreview,
         (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS messageCount,
-        (SELECT COUNT(*) FROM participants p WHERE p.conversation_id = c.id) AS participantCount
+        (SELECT COUNT(*) FROM participants p WHERE p.conversation_id = c.id) AS participantCount,
+        (SELECT p.avatar_url FROM participants p WHERE p.conversation_id = c.id AND p.avatar_url IS NOT NULL ORDER BY p.display_name COLLATE NOCASE ASC LIMIT 1) AS avatarUrl
       FROM conversations c
       ORDER BY COALESCE(c.last_message_at, c.updated_at, c.created_at, '') DESC, c.title ASC
     `).all() as ConversationSummary[];
@@ -257,7 +277,18 @@ export class ArchiveStore {
     const clauses = ["m.conversation_id = @conversationId", ...filterClauses.clauses];
     const params: Record<string, unknown> = { ...filterClauses.params, conversationId };
 
-    if (request.before) {
+    if (request.aroundMessageId) {
+      const target = this.db.prepare(`
+        SELECT COALESCE(created_at, '') AS createdAt, id
+        FROM messages
+        WHERE conversation_id = ? AND id = ?
+      `).get(conversationId, request.aroundMessageId) as { createdAt: string; id: string } | undefined;
+      if (target) {
+        clauses.push("(COALESCE(m.created_at, '') < @targetCreatedAt OR (COALESCE(m.created_at, '') = @targetCreatedAt AND m.id <= @targetId))");
+        params.targetCreatedAt = target.createdAt;
+        params.targetId = target.id;
+      }
+    } else if (request.before) {
       const cursor = this.decodeMessageCursor(request.before);
       clauses.push("(COALESCE(m.created_at, '') < @cursorCreatedAt OR (COALESCE(m.created_at, '') = @cursorCreatedAt AND m.id < @cursorId))");
       params.cursorCreatedAt = cursor.createdAt;
@@ -281,6 +312,15 @@ export class ArchiveStore {
         m.deleted_at AS deletedAt,
         m.message_type AS messageType,
         m.importance,
+        (
+          SELECT p.avatar_url
+          FROM participants p
+          WHERE p.conversation_id = m.conversation_id
+            AND p.avatar_url IS NOT NULL
+            AND (p.user_id = m.sender_id OR p.display_name = m.sender_name)
+          ORDER BY CASE WHEN p.user_id = m.sender_id THEN 0 ELSE 1 END
+          LIMIT 1
+        ) AS senderAvatarUrl,
         m.body_html AS bodyHtml,
         m.body_text AS bodyText,
         m.has_attachments AS hasAttachments
@@ -376,6 +416,15 @@ export class ArchiveStore {
         m.deleted_at AS deletedAt,
         m.message_type AS messageType,
         m.importance,
+        (
+          SELECT p.avatar_url
+          FROM participants p
+          WHERE p.conversation_id = m.conversation_id
+            AND p.avatar_url IS NOT NULL
+            AND (p.user_id = m.sender_id OR p.display_name = m.sender_name)
+          ORDER BY CASE WHEN p.user_id = m.sender_id THEN 0 ELSE 1 END
+          LIMIT 1
+        ) AS senderAvatarUrl,
         m.body_html AS bodyHtml,
         m.body_text AS bodyText,
         m.has_attachments AS hasAttachments
@@ -415,23 +464,65 @@ export class ArchiveStore {
     return { clauses, params };
   }
 
+  private toFtsQuery(query: string): string {
+    return query
+      .split(/\s+/)
+      .map((token) => token.trim())
+      .filter(Boolean)
+      .map((token) => `"${token.replace(/"/g, "\"\"")}"`)
+      .join(" ");
+  }
+
   search(query: string): SearchResult[] {
-    if (!query.trim()) return [];
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const ftsQuery = this.toFtsQuery(trimmed);
+    if (ftsQuery) {
+      try {
+        const results = this.db.prepare(`
+          SELECT
+            f.conversation_id AS conversationId,
+            c.title AS conversationTitle,
+            f.message_id AS messageId,
+            f.sender_name AS senderName,
+            m.created_at AS createdAt,
+            snippet(message_fts, 4, '<mark>', '</mark>', '...', 18) AS snippet
+          FROM message_fts f
+          JOIN conversations c ON c.id = f.conversation_id
+          JOIN messages m ON m.id = f.message_id AND m.conversation_id = f.conversation_id
+          WHERE message_fts MATCH @query
+          ORDER BY COALESCE(m.created_at, '') DESC
+          LIMIT 100
+        `).all({ query: ftsQuery }) as SearchResult[];
+        if (results.length > 0) return results;
+      } catch {
+        // Fall back to LIKE below for punctuation-heavy or tokenizer-hostile queries.
+      }
+    }
+
+    const like = `%${trimmed}%`;
     return this.db.prepare(`
       SELECT
-        f.conversation_id AS conversationId,
+        m.conversation_id AS conversationId,
         c.title AS conversationTitle,
-        f.message_id AS messageId,
-        f.sender_name AS senderName,
+        m.id AS messageId,
+        m.sender_name AS senderName,
         m.created_at AS createdAt,
-        snippet(message_fts, 4, '<mark>', '</mark>', '...', 18) AS snippet
-      FROM message_fts f
-      JOIN conversations c ON c.id = f.conversation_id
-      JOIN messages m ON m.id = f.message_id AND m.conversation_id = f.conversation_id
-      WHERE message_fts MATCH @query
+        substr(m.body_text, 1, 180) AS snippet
+      FROM messages m
+      JOIN conversations c ON c.id = m.conversation_id
+      WHERE m.body_text LIKE @like
+        OR m.sender_name LIKE @like
+        OR c.title LIKE @like
+        OR EXISTS (
+          SELECT 1 FROM attachments a
+          WHERE a.message_id = m.id
+            AND a.conversation_id = m.conversation_id
+            AND a.name LIKE @like
+        )
       ORDER BY COALESCE(m.created_at, '') DESC
       LIMIT 100
-    `).all({ query }) as SearchResult[];
+    `).all({ like }) as SearchResult[];
   }
 
   importJsonlDirectory(directory: string): ImportResult {
@@ -459,6 +550,7 @@ export class ArchiveStore {
       }
       this.refreshConversationDates();
       this.backfillParticipantsFromMessages();
+      this.applyAvatarAssets(localAssets);
       this.rebuildFts();
     })();
 
@@ -531,6 +623,7 @@ export class ArchiveStore {
     this.db.transaction(() => {
       this.refreshConversationDates();
       this.backfillParticipantsFromMessages();
+      this.applyAvatarAssets(localAssets);
       this.rebuildFts();
     })();
 
@@ -666,7 +759,9 @@ export class ArchiveStore {
         fs.copyFileSync(source, destination);
         const asset: LocalAssetRecord = {
           name: file.name,
+          kind: file.kind,
           contentType: file.contentType,
+          contentUrl: file.contentUrl,
           localPath: destination,
           assetUrl: this.archiveFileUrl(destination)
         };
@@ -751,8 +846,14 @@ export class ArchiveStore {
       const displayName = safeText(member.displayName, member.email ?? member.mail ?? member.userPrincipalName ?? "Unknown");
       const email = member.email ?? member.mail ?? member.userPrincipalName ?? null;
       const userId = member.userId ?? member.id ?? email;
-      this.db.prepare("INSERT OR IGNORE INTO participants (conversation_id, user_id, display_name, email) VALUES (?, ?, ?, ?)")
-        .run(chat.id, userId ?? null, displayName, email);
+      const avatarUrl = member.avatarUrl ?? member.photoUrl ?? null;
+      this.db.prepare(`
+        INSERT INTO participants (conversation_id, user_id, display_name, email, avatar_url)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(conversation_id, user_id, display_name) DO UPDATE SET
+          email = COALESCE(excluded.email, participants.email),
+          avatar_url = COALESCE(excluded.avatar_url, participants.avatar_url)
+      `).run(chat.id, userId ?? null, displayName, email, avatarUrl);
     }
   }
 
@@ -843,6 +944,80 @@ export class ArchiveStore {
             AND p.display_name = m.sender_name
         )
     `);
+  }
+
+  private applyAvatarAssets(assets: Map<string, LocalAssetRecord>): void {
+    const avatars = Array.from(new Map(
+      Array.from(assets.values())
+        .filter((asset) => asset.kind === "avatar")
+        .map((asset) => [asset.localPath, asset])
+    ).values());
+    if (avatars.length === 0) return;
+
+    const participants = this.db.prepare(`
+      SELECT id, display_name AS displayName
+      FROM participants
+      WHERE avatar_url IS NULL
+    `).all() as Array<{ id: number; displayName: string }>;
+    if (participants.length === 0) return;
+
+    const update = this.db.prepare("UPDATE participants SET avatar_url = ? WHERE id = ?");
+    for (const participant of participants) {
+      const participantName = this.normalizeAvatarName(participant.displayName);
+      const avatar = avatars.find((asset) => {
+        const assetName = this.normalizeAvatarName(path.basename(asset.name, path.extname(asset.name)));
+        return assetName === participantName || assetName.startsWith(`${participantName} `) || participantName.startsWith(`${assetName} `);
+      });
+      if (avatar) update.run(avatar.assetUrl, participant.id);
+    }
+  }
+
+  private applyStoredAvatarFiles(): void {
+    const profileFiles = this.findProfileImageFiles(this.backupRoot);
+    if (profileFiles.length === 0) return;
+    const assets = new Map<string, LocalAssetRecord>();
+    for (const file of profileFiles) {
+      assets.set(file, {
+        name: path.basename(file),
+        kind: "avatar",
+        contentType: mimeTypeFromImagePath(file),
+        contentUrl: "",
+        localPath: file,
+        assetUrl: this.archiveFileUrl(file)
+      });
+    }
+    this.applyAvatarAssets(assets);
+  }
+
+  private findProfileImageFiles(root: string): string[] {
+    if (!fs.existsSync(root)) return [];
+    const found: string[] = [];
+    const stack = [root];
+    while (stack.length > 0) {
+      const current = stack.pop();
+      if (!current) continue;
+      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+        const next = path.join(current, entry.name);
+        if (entry.isDirectory()) {
+          stack.push(next);
+          continue;
+        }
+        if (current.includes(`${path.sep}_profiles`) && /\.(avif|bmp|gif|jpe?g|png|svg|webp)$/i.test(entry.name)) {
+          found.push(next);
+        }
+      }
+    }
+    return found;
+  }
+
+  private normalizeAvatarName(value: string): string {
+    return value
+      .replace(/\.[a-z0-9]{2,8}$/i, "")
+      .replace(/-[a-z0-9]{6,12}$/i, "")
+      .replace(/[-_]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
   }
 
   private rebuildFts(): void {

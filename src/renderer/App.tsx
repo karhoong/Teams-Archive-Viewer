@@ -1,6 +1,8 @@
 import DOMPurify from "dompurify";
 import {
   Archive,
+  ArrowDown,
+  ArrowUp,
   CalendarDays,
   Download,
   FileJson,
@@ -21,7 +23,7 @@ import {
   ZoomIn,
   ZoomOut
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { MouseEvent, ReactElement } from "react";
 import type {
   ArchiveMessage,
@@ -58,6 +60,9 @@ export default function App(): ReactElement {
   const [messageTotal, setMessageTotal] = useState(0);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [query, setQuery] = useState("");
+  const [chatFindQuery, setChatFindQuery] = useState("");
+  const [activeFindIndex, setActiveFindIndex] = useState(0);
+  const [focusedMessageId, setFocusedMessageId] = useState<string | null>(null);
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [senders, setSenders] = useState<string[]>([]);
   const [filters, setFilters] = useState<MessageFilters>({});
@@ -102,7 +107,7 @@ export default function App(): ReactElement {
     }
     let cancelled = false;
     setLoadingMessages(true);
-    window.teamsArchive.getMessagePage(selectedId, { filters, limit: messagePageSize }).then((page) => {
+    window.teamsArchive.getMessagePage(selectedId, { filters, limit: messagePageSize, aroundMessageId: focusedMessageId }).then((page) => {
       if (cancelled) return;
       setMessages(page.messages);
       setMessageCursor(page.nextCursor);
@@ -120,7 +125,7 @@ export default function App(): ReactElement {
     });
 
     return () => { cancelled = true; };
-  }, [selectedId, filters]);
+  }, [selectedId, filters, focusedMessageId]);
 
   useEffect(() => {
     const handle = window.setTimeout(() => {
@@ -135,6 +140,25 @@ export default function App(): ReactElement {
   const currentUser = snapshot?.currentUser ?? null;
   const hasData = (snapshot?.stats.messages ?? 0) > 0;
   const loadedMessageCount = messages.length;
+  const findMatches = useMemo(() => {
+    const needle = chatFindQuery.trim().toLowerCase();
+    if (!needle) return [];
+    return messages.filter((message) => message.bodyText.toLowerCase().includes(needle)).map((message) => message.id);
+  }, [messages, chatFindQuery]);
+  const activeFindMessageId = findMatches[activeFindIndex] ?? focusedMessageId;
+
+  useEffect(() => {
+    if (findMatches.length === 0) {
+      setActiveFindIndex(0);
+      return;
+    }
+    const focusedIndex = focusedMessageId ? findMatches.indexOf(focusedMessageId) : -1;
+    if (focusedIndex >= 0) {
+      setActiveFindIndex(focusedIndex);
+      return;
+    }
+    setActiveFindIndex((index) => Math.min(index, findMatches.length - 1));
+  }, [findMatches, focusedMessageId]);
 
   async function loadOlderMessages(): Promise<void> {
     if (!selectedId || !messageCursor || loadingMessages) return;
@@ -265,13 +289,24 @@ export default function App(): ReactElement {
               <SearchPanel
                 query={query}
                 searchResults={searchResults}
-                onSelect={(conversationId) => {
-                  setSelectedId(conversationId);
+                onSelect={(result) => {
+                  setSelectedId(result.conversationId);
+                  setFocusedMessageId(result.messageId);
+                  setChatFindQuery(query.trim());
                   setActiveView("chats");
                 }}
               />
             ) : (
-              <ConversationList conversations={conversations} selectedId={selectedId} onSelect={setSelectedId} />
+              <ConversationList
+                conversations={conversations}
+                selectedId={selectedId}
+                onSelect={(conversationId) => {
+                  setSelectedId(conversationId);
+                  setFocusedMessageId(null);
+                  setChatFindQuery("");
+                  setActiveFindIndex(0);
+                }}
+              />
             )}
 
             <div className="storage-card">
@@ -289,7 +324,7 @@ export default function App(): ReactElement {
           <>
             <header className="chat-header">
               <div className="chat-title-block">
-                <div className="large-avatar">{initials(selected?.title ?? "Archive")}</div>
+                <Avatar className="large-avatar" name={selected?.title ?? "Archive"} url={selected?.avatarUrl ?? null} />
                 <div>
                   <h2>{selected?.title ?? "Select a chat"}</h2>
                   <div className="chat-subtitle">
@@ -319,6 +354,21 @@ export default function App(): ReactElement {
               <label className="check"><input type="checkbox" onChange={(event) => setFilters({ ...filters, hasAttachments: event.target.checked || undefined })} /> Attachments</label>
               <label className="check"><input type="checkbox" onChange={(event) => setFilters({ ...filters, showEdited: event.target.checked || undefined })} /> Edited</label>
               <label className="check"><input type="checkbox" onChange={(event) => setFilters({ ...filters, showDeleted: event.target.checked || undefined })} /> Deleted</label>
+              <div className="chat-find">
+                <Search size={15} />
+                <input
+                  value={chatFindQuery}
+                  onChange={(event) => {
+                    setChatFindQuery(event.target.value);
+                    setFocusedMessageId(null);
+                    setActiveFindIndex(0);
+                  }}
+                  placeholder="Find in chat"
+                />
+                <span>{chatFindQuery.trim() ? `${findMatches.length ? activeFindIndex + 1 : 0}/${findMatches.length}` : "0/0"}</span>
+                <button disabled={findMatches.length === 0} onClick={() => setActiveFindIndex((index) => (index + findMatches.length - 1) % findMatches.length)} title="Previous match"><ArrowUp size={15} /></button>
+                <button disabled={findMatches.length === 0} onClick={() => setActiveFindIndex((index) => (index + 1) % findMatches.length)} title="Next match"><ArrowDown size={15} /></button>
+              </div>
             </section>
 
             <MessageTimeline
@@ -328,6 +378,8 @@ export default function App(): ReactElement {
               loadedCount={loadedMessageCount}
               totalCount={messageTotal}
               currentUser={currentUser}
+              findQuery={chatFindQuery}
+              activeMessageId={activeFindMessageId}
               onLoadOlder={loadOlderMessages}
               onOpenExternal={(url) => window.teamsArchive.openExternal(url)}
               onOpenImage={setImageViewer}
@@ -392,7 +444,7 @@ export default function App(): ReactElement {
   );
 }
 
-function SearchPanel(props: { query: string; searchResults: SearchResult[]; onSelect(conversationId: string): void }): ReactElement {
+function SearchPanel(props: { query: string; searchResults: SearchResult[]; onSelect(result: SearchResult): void }): ReactElement {
   if (!props.query.trim()) {
     return (
       <div className="sidebar-body">
@@ -406,7 +458,7 @@ function SearchPanel(props: { query: string; searchResults: SearchResult[]; onSe
       <div className="search-results expanded">
         <p className="section-label">{props.searchResults.length} results</p>
         {props.searchResults.map((result) => (
-          <button key={`${result.conversationId}:${result.messageId}`} onClick={() => props.onSelect(result.conversationId)}>
+          <button key={`${result.conversationId}:${result.messageId}`} onClick={() => props.onSelect(result)}>
             <span>{result.conversationTitle}</span>
             <small>{result.senderName} · {formatShortDate(result.createdAt)}</small>
             <small dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(result.snippet) }} />
@@ -427,7 +479,7 @@ function ConversationList(props: { conversations: ConversationSummary[]; selecte
           className={`conversation-card ${conversation.id === props.selectedId ? "selected" : ""}`}
           onClick={() => props.onSelect(conversation.id)}
         >
-          <div className="avatar-stack">{initials(conversation.title)}</div>
+          <Avatar className="avatar-stack" name={conversation.title} url={conversation.avatarUrl} />
           <div className="conversation-copy">
             <div className="conversation-title-row">
               <strong>{conversation.title}</strong>
@@ -546,7 +598,7 @@ function ParticipantsModal(props: {
         <div className="participant-list">
           {props.participants.map((participant) => (
             <button key={participant.id} onClick={() => props.onSetCurrentUser(participant)}>
-              <span className="participant-avatar">{initials(participant.displayName)}</span>
+              <Avatar className="participant-avatar" name={participant.displayName} url={participant.avatarUrl} />
               <span>
                 <strong>{participant.displayName}</strong>
                 <small>{participant.email ?? participant.userId ?? "No email captured"}</small>
@@ -614,11 +666,19 @@ function MessageTimeline(props: {
   loadedCount: number;
   totalCount: number;
   currentUser: CurrentUser | null;
+  findQuery: string;
+  activeMessageId: string | null;
   onLoadOlder(): void;
   onOpenExternal(url: string): void;
   onOpenImage(image: ImageViewerState): void;
 }): ReactElement {
   let lastDay = "";
+  useEffect(() => {
+    if (!props.activeMessageId) return;
+    const element = document.getElementById(messageDomId(props.activeMessageId));
+    element?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [props.activeMessageId, props.messages]);
+
   function handleMessageContentClick(event: MouseEvent<HTMLDivElement>): void {
     const image = (event.target as HTMLElement).closest("img");
     if (!image) return;
@@ -645,10 +705,10 @@ function MessageTimeline(props: {
         const ownMessage = isOwnMessage(message, props.currentUser);
         lastDay = day;
         return (
-          <div key={`${message.conversationId}:${message.id}`}>
+          <div key={`${message.conversationId}:${message.id}`} id={messageDomId(message.id)}>
             {showDay && <div className="date-separator"><span>{day}</span></div>}
-            <article className={`message ${ownMessage ? "own" : ""} ${message.importance === "high" || message.importance === "urgent" ? "important" : ""} ${message.deletedAt ? "deleted" : ""}`}>
-              <div className="message-avatar">{initials(message.senderName)}</div>
+            <article className={`message ${message.id === props.activeMessageId ? "active-find" : ""} ${ownMessage ? "own" : ""} ${message.importance === "high" || message.importance === "urgent" ? "important" : ""} ${message.deletedAt ? "deleted" : ""}`}>
+              <Avatar className="message-avatar" name={message.senderName} url={message.senderAvatarUrl} />
               <div className="message-body">
                 <div className="message-meta">
                   <strong>{message.senderName}</strong>
@@ -660,7 +720,7 @@ function MessageTimeline(props: {
                 <div
                   className="message-content"
                   onClick={handleMessageContentClick}
-                  dangerouslySetInnerHTML={{ __html: sanitizeMessageHtml(message.deletedAt ? "<i>Message deleted</i>" : message.bodyHtml || message.bodyText) }}
+                  dangerouslySetInnerHTML={{ __html: highlightMessageHtml(sanitizeMessageHtml(message.deletedAt ? "<i>Message deleted</i>" : message.bodyHtml || message.bodyText), props.findQuery) }}
                 />
                 {message.attachments.length > 0 && (
                   <div className="attachments">
@@ -777,6 +837,16 @@ function ExtractionPanel(props: {
   );
 }
 
+function Avatar(props: { className: string; name: string; url?: string | null }): ReactElement {
+  const [failed, setFailed] = useState(false);
+  const showImage = Boolean(props.url && !failed);
+  return (
+    <span className={props.className} title={props.name}>
+      {showImage ? <img src={props.url ?? ""} alt="" onError={() => setFailed(true)} /> : initials(props.name)}
+    </span>
+  );
+}
+
 function initials(value: string): string {
   return value.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "A";
 }
@@ -798,6 +868,50 @@ function isOwnMessage(message: ArchiveMessage, currentUser: CurrentUser | null):
     (currentName && currentName === senderName) ||
     (currentEmail && currentEmail === senderName)
   );
+}
+
+function messageDomId(messageId: string): string {
+  try {
+    return `message-${btoa(unescape(encodeURIComponent(messageId))).replace(/=+$/g, "").replace(/\+/g, "-").replace(/\//g, "_")}`;
+  } catch {
+    return `message-${messageId.replace(/[^a-z0-9_-]/gi, "-")}`;
+  }
+}
+
+function highlightMessageHtml(html: string, query: string): string {
+  const needle = query.trim();
+  if (!needle) return html;
+  const document = new DOMParser().parseFromString(`<div>${html}</div>`, "text/html");
+  const root = document.body.firstElementChild;
+  if (!root) return html;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes: Text[] = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+  const lowerNeedle = needle.toLowerCase();
+
+  for (const node of nodes) {
+    const value = node.nodeValue ?? "";
+    const lowerValue = value.toLowerCase();
+    if (!lowerValue.includes(lowerNeedle)) continue;
+    const fragment = document.createDocumentFragment();
+    let index = 0;
+    while (index < value.length) {
+      const matchIndex = lowerValue.indexOf(lowerNeedle, index);
+      if (matchIndex < 0) {
+        fragment.append(document.createTextNode(value.slice(index)));
+        break;
+      }
+      if (matchIndex > index) fragment.append(document.createTextNode(value.slice(index, matchIndex)));
+      const mark = document.createElement("mark");
+      mark.className = "find-hit";
+      mark.textContent = value.slice(matchIndex, matchIndex + needle.length);
+      fragment.append(mark);
+      index = matchIndex + needle.length;
+    }
+    node.replaceWith(fragment);
+  }
+
+  return root.innerHTML;
 }
 
 function sanitizeMessageHtml(value: string): string {

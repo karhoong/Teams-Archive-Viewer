@@ -63,6 +63,26 @@ describe("ArchiveStore", () => {
     expect(store.getMessages("c1")[0].bodyText).toBe("Hello archive");
   });
 
+  it("searches punctuation-heavy text without failing", () => {
+    const backup = path.join(dir, "search-jsonl");
+    fs.mkdirSync(backup);
+    fs.writeFileSync(path.join(backup, "chats.jsonl"), `${JSON.stringify({ id: "search-chat", topic: "Search", chatType: "group" })}\n`);
+    fs.writeFileSync(path.join(backup, "chat_messages.jsonl"), `${JSON.stringify({
+      chatId: "search-chat",
+      message: {
+        id: "m-search",
+        createdDateTime: "2026-01-01T00:00:00Z",
+        body: { content: "<p>Check (alpha): done</p>" },
+        from: { user: { id: "u1", displayName: "Ava" } },
+        attachments: []
+      }
+    })}\n`);
+
+    store.importJsonlDirectory(backup);
+
+    expect(store.search("(alpha):")[0].messageId).toBe("m-search");
+  });
+
   it("imports jsonl graph exports asynchronously with progress", async () => {
     const backup = path.join(dir, "async-jsonl");
     fs.mkdirSync(backup);
@@ -108,10 +128,15 @@ describe("ArchiveStore", () => {
     const backup = path.join(dir, "web-backup");
     const imageDir = path.join(backup, "files", "Web Backup");
     fs.mkdirSync(imageDir, { recursive: true });
+    const profileDir = path.join(backup, "files", "_profiles");
+    fs.mkdirSync(profileDir, { recursive: true });
     fs.writeFileSync(path.join(backup, "chats.jsonl"), `${JSON.stringify({ id: "web-chat", topic: "Web Backup", chatType: "group" })}\n`);
+    fs.writeFileSync(path.join(backup, "chat_members.jsonl"), `${JSON.stringify({ chatId: "web-chat", member: { userId: "u1", displayName: "Ava" } })}\n`);
     fs.writeFileSync(path.join(imageDir, "m1-image.jpg"), "fake image");
+    fs.writeFileSync(path.join(profileDir, "Ava-abc123def0.jpg"), "fake avatar");
 
     const teamsImageUrl = "https://as-prod.asyncgw.teams.microsoft.com/image.jpg";
+    const profileImageUrl = "https://teams.cloud.microsoft/profilepicturev2/?displayname=Ava";
     fs.writeFileSync(path.join(backup, "files.jsonl"), `${JSON.stringify({
       fileId: "f1",
       chatId: "web-chat",
@@ -123,6 +148,18 @@ describe("ArchiveStore", () => {
       contentType: "image/jpeg",
       contentUrl: teamsImageUrl,
       localPath: "files/Web Backup/m1-image.jpg",
+      source: "teams-web-dom"
+    })}\n${JSON.stringify({
+      fileId: "f-profile",
+      chatId: "web-chat",
+      chatTopic: "Web Backup",
+      messageId: "profile-images",
+      name: "Ava-abc123def0.jpg",
+      kind: "avatar",
+      status: "downloaded",
+      contentType: "image/jpeg",
+      contentUrl: profileImageUrl,
+      localPath: "files/_profiles/Ava-abc123def0.jpg",
       source: "teams-web-dom"
     })}\n`);
     fs.writeFileSync(path.join(backup, "chat_messages.jsonl"), `${JSON.stringify({
@@ -146,6 +183,8 @@ describe("ArchiveStore", () => {
     expect(message.attachments[0].url).toMatch(/^archive-file:\/\/local\//);
     expect(message.attachments[0].localPath).toContain(path.join("web-backup-assets"));
     expect(fs.existsSync(message.attachments[0].localPath ?? "")).toBe(true);
+    expect(store.getConversationParticipants("web-chat")[0].avatarUrl).toMatch(/^archive-file:\/\/local\//);
+    expect(message.senderAvatarUrl).toMatch(/^archive-file:\/\/local\//);
   });
 
   it("backfills participant counts from message senders when members are missing", () => {
@@ -206,5 +245,9 @@ describe("ArchiveStore", () => {
     expect(secondPage.messages).toHaveLength(50);
     expect(secondPage.messages[0].bodyText).toBe("Message 5");
     expect(secondPage.messages.at(-1)?.bodyText).toBe("Message 54");
+
+    const aroundPage = store.getMessagePage("c3", { limit: 10, aroundMessageId: "m050" });
+    expect(aroundPage.messages.map((message) => message.id)).toContain("m050");
+    expect(aroundPage.messages.at(-1)?.bodyText).toBe("Message 50");
   });
 });
