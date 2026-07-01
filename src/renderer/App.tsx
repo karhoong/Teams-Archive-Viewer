@@ -349,7 +349,15 @@ export default function App(): ReactElement {
           <>
             <div className="search-box">
               <Search size={17} />
-              <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search archive" />
+              <input
+                value={query}
+                onFocus={() => setActiveView("search")}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setActiveView("search");
+                }}
+                placeholder="Search archive"
+              />
             </div>
 
             {activeView === "search" ? (
@@ -362,6 +370,7 @@ export default function App(): ReactElement {
                   setChatFindQuery(query.trim());
                   setChatFindCommittedQuery(query.trim());
                   setChatFindMatches([result.messageId]);
+                  setChatTab("chat");
                   setActiveView("chats");
                 }}
               />
@@ -392,6 +401,11 @@ export default function App(): ReactElement {
         ) : (
           <>
             <header className="chat-header">
+              <div className="chat-profile-row">
+                <button className="current-user-button" onClick={() => setShowCurrentUser(true)} title={currentUser?.displayName ?? "Set current user"}>
+                  <Avatar className="current-user-avatar" name={currentUser?.displayName ?? "Me"} url={currentUser?.avatarUrl ?? null} />
+                </button>
+              </div>
               <div className="teams-chat-bar">
                 <div className="chat-title-block">
                   <Avatar className="large-avatar" name={selected?.title ?? "Archive"} url={selected?.avatarUrl ?? null} />
@@ -408,9 +422,6 @@ export default function App(): ReactElement {
                   </div>
                 </div>
                 <div className="chat-header-tools">
-                  <button className="current-user-button" onClick={() => setShowCurrentUser(true)} title={currentUser?.displayName ?? "Set current user"}>
-                    <Avatar className="current-user-avatar" name={currentUser?.displayName ?? "Me"} url={currentUser?.avatarUrl ?? null} />
-                  </button>
                   <button className={`chat-search-toggle ${showChatSearch ? "active" : ""}`} onClick={() => setShowChatSearch((value) => !value)} title="Find in chat">
                     <Search size={18} />
                   </button>
