@@ -1,11 +1,13 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { ExtractionOptions, ExtractionProgress, MessageFilters, MessagePageRequest, TeamsArchiveApi } from "../shared/types";
+import type { CurrentUser, ExtractionOptions, ExtractionProgress, ImportProgress, MessageFilters, MessagePageRequest, TeamsArchiveApi } from "../shared/types";
 
 const api: TeamsArchiveApi = {
   getSnapshot: () => ipcRenderer.invoke("archive:getSnapshot"),
   getMessages: (conversationId: string, filters?: MessageFilters) => ipcRenderer.invoke("archive:getMessages", conversationId, filters),
   getMessagePage: (conversationId: string, request?: MessagePageRequest) => ipcRenderer.invoke("archive:getMessagePage", conversationId, request),
   getConversationSenders: (conversationId: string) => ipcRenderer.invoke("archive:getConversationSenders", conversationId),
+  getConversationParticipants: (conversationId: string) => ipcRenderer.invoke("archive:getConversationParticipants", conversationId),
+  setCurrentUser: (user: CurrentUser | null) => ipcRenderer.invoke("archive:setCurrentUser", user),
   search: (query: string) => ipcRenderer.invoke("archive:search", query),
   startExtraction: (options: ExtractionOptions) => ipcRenderer.invoke("extraction:start", options),
   importJsonlDirectory: () => ipcRenderer.invoke("archive:importJsonlDirectory"),
@@ -18,6 +20,11 @@ const api: TeamsArchiveApi = {
     const listener = (_event: Electron.IpcRendererEvent, progress: ExtractionProgress) => callback(progress);
     ipcRenderer.on("extraction:progress", listener);
     return () => ipcRenderer.removeListener("extraction:progress", listener);
+  },
+  onImportProgress: (callback: (progress: ImportProgress) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: ImportProgress) => callback(progress);
+    ipcRenderer.on("import:progress", listener);
+    return () => ipcRenderer.removeListener("import:progress", listener);
   }
 };
 

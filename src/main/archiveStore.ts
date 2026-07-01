@@ -1,16 +1,21 @@
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
+import readline from "node:readline";
+import { setImmediate as delayImmediate } from "node:timers/promises";
 import { DomUtils, parseDocument } from "htmlparser2";
 import type {
   ArchiveMessage,
   ArchiveStats,
   AttachmentRecord,
   ConversationSummary,
+  CurrentUser,
+  ImportProgress,
   ImportResult,
   MessagePage,
   MessagePageRequest,
   MessageFilters,
+  ParticipantRecord,
   SearchResult
 } from "../shared/types";
 import { decodeHtmlEntities, safeText, stripHtml } from "../shared/text";
@@ -180,6 +185,11 @@ export class ArchiveStore {
         body_text,
         attachment_text
       );
+
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
     `);
     this.ensureColumn("attachments", "local_path", "TEXT");
   }
@@ -303,6 +313,52 @@ export class ArchiveStore {
     return rows.map((row) => row.senderName);
   }
 
+  getConversationParticipants(conversationId: string): ParticipantRecord[] {
+    return this.db.prepare(`
+      SELECT
+        id,
+        conversation_id AS conversationId,
+        user_id AS userId,
+        display_name AS displayName,
+        email,
+        avatar_url AS avatarUrl
+      FROM participants
+      WHERE conversation_id = ?
+      ORDER BY display_name COLLATE NOCASE ASC
+    `).all(conversationId) as ParticipantRecord[];
+  }
+
+  getCurrentUser(): CurrentUser | null {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key = 'currentUser'").get() as { value: string } | undefined;
+    if (!row) return null;
+    try {
+      const parsed = JSON.parse(row.value) as CurrentUser;
+      if (parsed && typeof parsed.displayName === "string") return parsed;
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  setCurrentUser(user: CurrentUser | null): CurrentUser | null {
+    if (!user || !safeText(user.displayName)) {
+      this.db.prepare("DELETE FROM settings WHERE key = 'currentUser'").run();
+      return null;
+    }
+
+    const currentUser: CurrentUser = {
+      userId: safeText(user.userId) || null,
+      displayName: safeText(user.displayName),
+      email: safeText(user.email) || null
+    };
+    this.db.prepare(`
+      INSERT INTO settings (key, value)
+      VALUES ('currentUser', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run(JSON.stringify(currentUser));
+    return currentUser;
+  }
+
   private queryMessages(conversationId: string, filters: MessageFilters = {}, direction: "ASC" | "DESC"): ArchiveMessage[] {
     const clauses = ["m.conversation_id = @conversationId"];
     const filterClauses = this.messageFilterClauses(filters);
@@ -409,6 +465,80 @@ export class ArchiveStore {
     return { conversations: chats.length || new Set(messages.map((item) => item.chatId)).size, messages: messages.length, attachments: this.getStats().attachments, errors };
   }
 
+  async importJsonlDirectoryAsync(directory: string, onProgress: (progress: ImportProgress) => void): Promise<ImportResult> {
+    const errors: string[] = [];
+    const messagesFile = path.join(directory, "chat_messages.jsonl");
+    onProgress({ phase: "counting", message: "Counting messages..." });
+    const totalMessages = await this.countJsonlLines(messagesFile);
+
+    onProgress({ phase: "chats", message: "Loading chats and participants...", current: 0, total: totalMessages });
+    const chats = this.readJsonl<GraphChat>(path.join(directory, "chats.jsonl"), errors);
+    const members = this.readJsonl<GraphMemberEntry>(path.join(directory, "chat_members.jsonl"), errors);
+    const webFiles = this.readJsonl<WebBackupFileRecord>(path.join(directory, "files.jsonl"), errors);
+
+    onProgress({ phase: "assets", message: "Preparing local image assets...", current: 0, total: totalMessages });
+    const localAssets = this.importWebBackupAssets(directory, webFiles, errors);
+    const chatMap = new Map(chats.map((chat) => [chat.id, chat]));
+    const knownConversationIds = new Set<string>();
+    const memberMap = new Map<string, NonNullable<GraphMemberEntry["member"]>[]>();
+    for (const entry of members) {
+      if (!entry.chatId || !entry.member) continue;
+      const list = memberMap.get(entry.chatId) ?? [];
+      list.push(entry.member);
+      memberMap.set(entry.chatId, list);
+    }
+
+    this.db.transaction(() => {
+      for (const chat of chats) {
+        this.upsertConversationFromGraph(chat, memberMap.get(chat.id) ?? []);
+        knownConversationIds.add(chat.id);
+      }
+    })();
+
+    const importBatch = this.db.transaction((batch: GraphMessageEnvelope[]) => {
+      for (const envelope of batch) {
+        if (!knownConversationIds.has(envelope.chatId)) {
+          const chat = chatMap.get(envelope.chatId) ?? { id: envelope.chatId, topic: envelope.chatTopic, chatType: envelope.chatType };
+          this.upsertConversationFromGraph(chat, memberMap.get(envelope.chatId) ?? []);
+          knownConversationIds.add(envelope.chatId);
+        }
+        this.upsertMessageFromGraph(envelope.chatId, this.withLocalWebBackupAssets(envelope.message, localAssets));
+      }
+    });
+
+    let imported = 0;
+    let batch: GraphMessageEnvelope[] = [];
+    onProgress({ phase: "messages", message: "Importing messages...", current: 0, total: totalMessages });
+    for await (const envelope of this.readJsonlStream<GraphMessageEnvelope>(messagesFile, errors)) {
+      batch.push(envelope);
+      if (batch.length >= 500) {
+        importBatch(batch);
+        imported += batch.length;
+        batch = [];
+        onProgress({ phase: "messages", message: "Importing messages...", current: imported, total: totalMessages });
+        await delayImmediate();
+      }
+    }
+    if (batch.length > 0) {
+      importBatch(batch);
+      imported += batch.length;
+      onProgress({ phase: "messages", message: "Importing messages...", current: imported, total: totalMessages });
+      await delayImmediate();
+    }
+
+    onProgress({ phase: "finalizing", message: "Finalizing search index...", current: imported, total: totalMessages });
+    await delayImmediate();
+    this.db.transaction(() => {
+      this.refreshConversationDates();
+      this.backfillParticipantsFromMessages();
+      this.rebuildFts();
+    })();
+
+    const result = { conversations: chats.length || knownConversationIds.size, messages: imported, attachments: this.getStats().attachments, errors };
+    onProgress({ phase: "done", message: `Imported ${imported} messages.`, current: imported, total: totalMessages });
+    return result;
+  }
+
   importHtmlDirectory(directory: string): ImportResult {
     const errors: string[] = [];
     const files = fs.readdirSync(directory).filter((file) => file.toLowerCase().endsWith(".html")).map((file) => path.join(directory, file));
@@ -491,6 +621,31 @@ export class ArchiveStore {
         return [];
       }
     });
+  }
+
+  private async countJsonlLines(file: string): Promise<number> {
+    if (!fs.existsSync(file)) return 0;
+    let count = 0;
+    const reader = readline.createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
+    for await (const line of reader) {
+      if (line.trim()) count += 1;
+    }
+    return count;
+  }
+
+  private async *readJsonlStream<T>(file: string, errors: string[]): AsyncGenerator<T> {
+    if (!fs.existsSync(file)) return;
+    const reader = readline.createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
+    let index = 0;
+    for await (const line of reader) {
+      index += 1;
+      if (!line.trim()) continue;
+      try {
+        yield JSON.parse(line) as T;
+      } catch (error) {
+        errors.push(`${path.basename(file)}:${index}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
   }
 
   private importWebBackupAssets(directory: string, files: WebBackupFileRecord[], errors: string[]): Map<string, LocalAssetRecord> {

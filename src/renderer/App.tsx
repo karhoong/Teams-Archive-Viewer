@@ -27,9 +27,12 @@ import type {
   ArchiveMessage,
   AppSnapshot,
   ConversationSummary,
+  CurrentUser,
   ExtractionOptions,
   ExtractionProgress,
+  ImportProgress,
   MessageFilters,
+  ParticipantRecord,
   SearchResult
 } from "../shared/types";
 
@@ -59,11 +62,16 @@ export default function App(): ReactElement {
   const [senders, setSenders] = useState<string[]>([]);
   const [filters, setFilters] = useState<MessageFilters>({});
   const [progress, setProgress] = useState<ExtractionProgress | null>(null);
+  const [importProgress, setImportProgress] = useState<ImportProgress | null>(null);
+  const [importing, setImporting] = useState(false);
   const [extracting, setExtracting] = useState(false);
   const [showExtract, setShowExtract] = useState(false);
+  const [showParticipants, setShowParticipants] = useState(false);
+  const [showCurrentUser, setShowCurrentUser] = useState(false);
   const [extractionOptions, setExtractionOptions] = useState(defaultExtraction);
   const [notice, setNotice] = useState<string | null>(null);
   const [imageViewer, setImageViewer] = useState<ImageViewerState | null>(null);
+  const [participants, setParticipants] = useState<ParticipantRecord[]>([]);
 
   async function refresh(preferredConversationId = selectedId): Promise<void> {
     const next = await window.teamsArchive.getSnapshot();
@@ -74,7 +82,12 @@ export default function App(): ReactElement {
 
   useEffect(() => {
     refresh();
-    return window.teamsArchive.onExtractionProgress(setProgress);
+    const removeExtraction = window.teamsArchive.onExtractionProgress(setProgress);
+    const removeImport = window.teamsArchive.onImportProgress(setImportProgress);
+    return () => {
+      removeExtraction();
+      removeImport();
+    };
   }, []);
 
   useEffect(() => {
@@ -84,6 +97,7 @@ export default function App(): ReactElement {
       setHasOlderMessages(false);
       setMessageTotal(0);
       setSenders([]);
+      setParticipants([]);
       return;
     }
     let cancelled = false;
@@ -101,6 +115,9 @@ export default function App(): ReactElement {
     window.teamsArchive.getConversationSenders(selectedId).then((nextSenders) => {
       if (!cancelled) setSenders(nextSenders);
     });
+    window.teamsArchive.getConversationParticipants(selectedId).then((nextParticipants) => {
+      if (!cancelled) setParticipants(nextParticipants);
+    });
 
     return () => { cancelled = true; };
   }, [selectedId, filters]);
@@ -115,6 +132,7 @@ export default function App(): ReactElement {
 
   const conversations = snapshot?.conversations ?? [];
   const selected = conversations.find((conversation) => conversation.id === selectedId) ?? null;
+  const currentUser = snapshot?.currentUser ?? null;
   const hasData = (snapshot?.stats.messages ?? 0) > 0;
   const loadedMessageCount = messages.length;
 
@@ -133,10 +151,18 @@ export default function App(): ReactElement {
   }
 
   async function runImport(kind: "jsonl" | "html"): Promise<void> {
-    const result = kind === "jsonl" ? await window.teamsArchive.importJsonlDirectory() : await window.teamsArchive.importHtmlDirectory();
-    if (result) {
-      setNotice(`Imported ${result.messages} messages from ${result.conversations} conversations.`);
-      await refresh();
+    setImporting(true);
+    setImportProgress({ phase: "selecting", message: "Choose a backup folder..." });
+    try {
+      const result = kind === "jsonl" ? await window.teamsArchive.importJsonlDirectory() : await window.teamsArchive.importHtmlDirectory();
+      if (result) {
+        setNotice(`Imported ${result.messages} messages from ${result.conversations} conversations.`);
+        await refresh();
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    } finally {
+      setImporting(false);
     }
   }
 
@@ -160,9 +186,18 @@ export default function App(): ReactElement {
     setSearchResults([]);
     setFilters({});
     setProgress(null);
+    setImportProgress(null);
+    setParticipants([]);
     setActiveView("chats");
     await refresh(null);
     setNotice("Archive reset. Ready for a new extraction or import.");
+  }
+
+  async function saveCurrentUser(user: CurrentUser | null): Promise<void> {
+    const saved = await window.teamsArchive.setCurrentUser(user);
+    setShowCurrentUser(false);
+    await refresh();
+    setNotice(saved ? `Current user set to ${saved.displayName}.` : "Current user cleared.");
   }
 
   async function startExtraction(): Promise<void> {
@@ -257,10 +292,15 @@ export default function App(): ReactElement {
                 <div className="large-avatar">{initials(selected?.title ?? "Archive")}</div>
                 <div>
                   <h2>{selected?.title ?? "Select a chat"}</h2>
-                  <p><Users size={15} /> {selected ? conversationTypeLabel(selected.type) : "Archive"} · {selected?.participantCount ?? 0} participants · {selected?.messageCount ?? 0} messages</p>
+                  <div className="chat-subtitle">
+                    <span>{selected ? conversationTypeLabel(selected.type) : "Archive"}</span>
+                    <button disabled={!selected} onClick={() => setShowParticipants(true)}><Users size={15} /> {selected?.participantCount ?? 0} participants</button>
+                    <span>{selected?.messageCount ?? 0} messages</span>
+                  </div>
                 </div>
               </div>
               <div className="header-actions">
+                <button onClick={() => setShowCurrentUser(true)}><Users size={16} /> {currentUser?.displayName ?? "Current User"}</button>
                 <button onClick={() => runImport("jsonl")}><FileJson size={16} /> Import JSONL</button>
                 <button onClick={() => runImport("html")}><FileText size={16} /> Import HTML</button>
               </div>
@@ -287,6 +327,7 @@ export default function App(): ReactElement {
               loadingMessages={loadingMessages}
               loadedCount={loadedMessageCount}
               totalCount={messageTotal}
+              currentUser={currentUser}
               onLoadOlder={loadOlderMessages}
               onOpenExternal={(url) => window.teamsArchive.openExternal(url)}
               onOpenImage={setImageViewer}
@@ -318,6 +359,33 @@ export default function App(): ReactElement {
           onSave={() => saveImage(imageViewer.source, imageViewer.name)}
         />
       )}
+
+      {showParticipants && selected && (
+        <ParticipantsModal
+          conversation={selected}
+          participants={participants}
+          onClose={() => setShowParticipants(false)}
+          onSetCurrentUser={(participant) => {
+            setShowParticipants(false);
+            saveCurrentUser({
+              userId: participant.userId,
+              displayName: participant.displayName,
+              email: participant.email
+            });
+          }}
+        />
+      )}
+
+      {showCurrentUser && (
+        <CurrentUserModal
+          currentUser={currentUser}
+          participants={participants}
+          onClose={() => setShowCurrentUser(false)}
+          onSave={saveCurrentUser}
+        />
+      )}
+
+      {importing && importProgress && <ImportProgressPanel progress={importProgress} />}
 
       {notice && <button className="toast" onClick={() => setNotice(null)}>{notice}</button>}
     </div>
@@ -445,12 +513,107 @@ function EmptyState(props: { onExtract: () => void; onJsonl: () => void; onHtml:
   );
 }
 
+function ImportProgressPanel(props: { progress: ImportProgress }): ReactElement {
+  return (
+    <div className="import-progress">
+      <div>
+        <strong>{props.progress.message}</strong>
+        {typeof props.progress.current === "number" && typeof props.progress.total === "number" && (
+          <span>{props.progress.current.toLocaleString()} / {props.progress.total.toLocaleString()}</span>
+        )}
+      </div>
+      {props.progress.total ? <progress value={props.progress.current ?? 0} max={props.progress.total} /> : <Loader2 className="spin" size={18} />}
+    </div>
+  );
+}
+
+function ParticipantsModal(props: {
+  conversation: ConversationSummary;
+  participants: ParticipantRecord[];
+  onClose(): void;
+  onSetCurrentUser(participant: ParticipantRecord): void;
+}): ReactElement {
+  return (
+    <div className="modal-backdrop">
+      <section className="participants-panel">
+        <header>
+          <div>
+            <p className="eyebrow">Participants</p>
+            <h2>{props.conversation.title}</h2>
+          </div>
+          <button className="icon-button" onClick={props.onClose} title="Close"><X size={18} /></button>
+        </header>
+        <div className="participant-list">
+          {props.participants.map((participant) => (
+            <button key={participant.id} onClick={() => props.onSetCurrentUser(participant)}>
+              <span className="participant-avatar">{initials(participant.displayName)}</span>
+              <span>
+                <strong>{participant.displayName}</strong>
+                <small>{participant.email ?? participant.userId ?? "No email captured"}</small>
+              </span>
+            </button>
+          ))}
+          {props.participants.length === 0 && <p className="empty-list">No participants captured for this chat.</p>}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function CurrentUserModal(props: {
+  currentUser: CurrentUser | null;
+  participants: ParticipantRecord[];
+  onClose(): void;
+  onSave(user: CurrentUser | null): void;
+}): ReactElement {
+  const [displayName, setDisplayName] = useState(props.currentUser?.displayName ?? "");
+  const [email, setEmail] = useState(props.currentUser?.email ?? "");
+  const [userId, setUserId] = useState(props.currentUser?.userId ?? "");
+
+  function applyParticipant(value: string): void {
+    const participant = props.participants.find((item) => String(item.id) === value);
+    if (!participant) return;
+    setDisplayName(participant.displayName);
+    setEmail(participant.email ?? "");
+    setUserId(participant.userId ?? "");
+  }
+
+  return (
+    <div className="modal-backdrop">
+      <section className="current-user-panel">
+        <header>
+          <div>
+            <p className="eyebrow">Current User</p>
+            <h2>Message identity</h2>
+          </div>
+          <button className="icon-button" onClick={props.onClose} title="Close"><X size={18} /></button>
+        </header>
+        <label>
+          Pick from this chat
+          <select defaultValue="" onChange={(event) => applyParticipant(event.target.value)}>
+            <option value="">Choose participant</option>
+            {props.participants.map((participant) => <option key={participant.id} value={participant.id}>{participant.displayName}</option>)}
+          </select>
+        </label>
+        <label>Display name<input value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label>
+        <label>Email<input value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+        <label>User ID<input value={userId} onChange={(event) => setUserId(event.target.value)} /></label>
+        <div className="modal-actions">
+          <button onClick={() => props.onSave(null)}>Clear</button>
+          <button className="primary" onClick={() => props.onSave({ displayName, email: email || null, userId: userId || null })} disabled={!displayName.trim()}>Save</button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 function MessageTimeline(props: {
   messages: ArchiveMessage[];
   hasOlderMessages: boolean;
   loadingMessages: boolean;
   loadedCount: number;
   totalCount: number;
+  currentUser: CurrentUser | null;
   onLoadOlder(): void;
   onOpenExternal(url: string): void;
   onOpenImage(image: ImageViewerState): void;
@@ -479,11 +642,12 @@ function MessageTimeline(props: {
       {props.messages.map((message) => {
         const day = formatDay(message.createdAt);
         const showDay = day !== lastDay;
+        const ownMessage = isOwnMessage(message, props.currentUser);
         lastDay = day;
         return (
           <div key={`${message.conversationId}:${message.id}`}>
             {showDay && <div className="date-separator"><span>{day}</span></div>}
-            <article className={`message ${message.importance === "high" || message.importance === "urgent" ? "important" : ""} ${message.deletedAt ? "deleted" : ""}`}>
+            <article className={`message ${ownMessage ? "own" : ""} ${message.importance === "high" || message.importance === "urgent" ? "important" : ""} ${message.deletedAt ? "deleted" : ""}`}>
               <div className="message-avatar">{initials(message.senderName)}</div>
               <div className="message-body">
                 <div className="message-meta">
@@ -620,6 +784,20 @@ function initials(value: string): string {
 function isImageAttachment(attachment: ArchiveMessage["attachments"][number]): boolean {
   if (attachment.contentType?.toLowerCase().startsWith("image/")) return true;
   return /\.(avif|bmp|gif|jpe?g|png|svg|webp)$/i.test(attachment.name);
+}
+
+function isOwnMessage(message: ArchiveMessage, currentUser: CurrentUser | null): boolean {
+  if (!currentUser) return false;
+  const currentUserId = currentUser.userId?.trim().toLowerCase();
+  const currentEmail = currentUser.email?.trim().toLowerCase();
+  const currentName = currentUser.displayName.trim().toLowerCase();
+  const senderId = message.senderId?.trim().toLowerCase();
+  const senderName = message.senderName.trim().toLowerCase();
+  return Boolean(
+    (currentUserId && senderId && currentUserId === senderId) ||
+    (currentName && currentName === senderName) ||
+    (currentEmail && currentEmail === senderName)
+  );
 }
 
 function sanitizeMessageHtml(value: string): string {

@@ -63,6 +63,47 @@ describe("ArchiveStore", () => {
     expect(store.getMessages("c1")[0].bodyText).toBe("Hello archive");
   });
 
+  it("imports jsonl graph exports asynchronously with progress", async () => {
+    const backup = path.join(dir, "async-jsonl");
+    fs.mkdirSync(backup);
+    fs.writeFileSync(path.join(backup, "chats.jsonl"), `${JSON.stringify({ id: "c-async", topic: "Async Ops", chatType: "group" })}\n`);
+    fs.writeFileSync(path.join(backup, "chat_members.jsonl"), `${JSON.stringify({ chatId: "c-async", member: { userId: "u1", displayName: "Ava", email: "ava@example.invalid" } })}\n`);
+    const messages = Array.from({ length: 3 }, (_item, index) => JSON.stringify({
+      chatId: "c-async",
+      message: {
+        id: `m${index}`,
+        createdDateTime: new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString(),
+        body: { content: `<p>Async ${index}</p>` },
+        from: { user: { id: "u1", displayName: "Ava" } },
+        attachments: []
+      }
+    })).join("\n");
+    fs.writeFileSync(path.join(backup, "chat_messages.jsonl"), `${messages}\n`);
+    const progress: string[] = [];
+
+    const result = await store.importJsonlDirectoryAsync(backup, (update) => progress.push(`${update.phase}:${update.current ?? 0}/${update.total ?? 0}`));
+
+    expect(result.messages).toBe(3);
+    expect(progress.some((entry) => entry.startsWith("counting:"))).toBe(true);
+    expect(progress).toContain("messages:3/3");
+    expect(progress.at(-1)).toBe("done:3/3");
+    expect(store.getConversationParticipants("c-async")[0].displayName).toBe("Ava");
+    expect(store.getMessages("c-async")).toHaveLength(3);
+  });
+
+  it("persists the configured current user", () => {
+    expect(store.getCurrentUser()).toBeNull();
+    store.setCurrentUser({ userId: "u1", displayName: "Ava", email: "ava@example.invalid" });
+    expect(store.getCurrentUser()).toEqual({ userId: "u1", displayName: "Ava", email: "ava@example.invalid" });
+
+    store.close();
+    store = new ArchiveStore(dir);
+
+    expect(store.getCurrentUser()).toEqual({ userId: "u1", displayName: "Ava", email: "ava@example.invalid" });
+    store.setCurrentUser(null);
+    expect(store.getCurrentUser()).toBeNull();
+  });
+
   it("imports web-backup local image assets and rewrites message image sources", () => {
     const backup = path.join(dir, "web-backup");
     const imageDir = path.join(backup, "files", "Web Backup");

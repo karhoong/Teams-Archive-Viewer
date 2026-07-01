@@ -243,26 +243,44 @@ function createWindow(): void {
 function registerIpc(): void {
   ipcMain.handle("archive:getSnapshot", () => ({
     stats: store.getStats(),
-    conversations: store.listConversations()
+    conversations: store.listConversations(),
+    currentUser: store.getCurrentUser()
   }));
 
   ipcMain.handle("archive:getMessages", (_event, conversationId: string, filters = {}) => store.getMessages(conversationId, filters));
   ipcMain.handle("archive:getMessagePage", (_event, conversationId: string, request = {}) => store.getMessagePage(conversationId, request));
   ipcMain.handle("archive:getConversationSenders", (_event, conversationId: string) => store.getConversationSenders(conversationId));
+  ipcMain.handle("archive:getConversationParticipants", (_event, conversationId: string) => store.getConversationParticipants(conversationId));
+  ipcMain.handle("archive:setCurrentUser", (_event, user) => store.setCurrentUser(user));
   ipcMain.handle("archive:search", (_event, query: string) => store.search(query));
   ipcMain.handle("archive:seedDemoData", () => store.seedDemoData());
   ipcMain.handle("archive:reset", () => store.resetArchive());
 
-  ipcMain.handle("archive:importJsonlDirectory", async () => {
+  ipcMain.handle("archive:importJsonlDirectory", async (event) => {
     const result = await dialog.showOpenDialog({ properties: ["openDirectory"], title: "Select JSONL backup folder" });
     if (result.canceled || result.filePaths.length === 0) return null;
-    return store.importJsonlDirectory(result.filePaths[0]);
+    try {
+      return await store.importJsonlDirectoryAsync(result.filePaths[0], (progress) => event.sender.send("import:progress", progress));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      event.sender.send("import:progress", { phase: "error", message });
+      throw error;
+    }
   });
 
-  ipcMain.handle("archive:importHtmlDirectory", async () => {
+  ipcMain.handle("archive:importHtmlDirectory", async (event) => {
     const result = await dialog.showOpenDialog({ properties: ["openDirectory"], title: "Select HTML export folder" });
     if (result.canceled || result.filePaths.length === 0) return null;
-    return store.importHtmlDirectory(result.filePaths[0]);
+    try {
+      event.sender.send("import:progress", { phase: "messages", message: "Importing HTML files..." });
+      const imported = store.importHtmlDirectory(result.filePaths[0]);
+      event.sender.send("import:progress", { phase: "done", message: `Imported ${imported.messages} messages.`, current: imported.messages, total: imported.messages });
+      return imported;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      event.sender.send("import:progress", { phase: "error", message });
+      throw error;
+    }
   });
 
   ipcMain.handle("archive:openExternal", async (_event, url: string) => {

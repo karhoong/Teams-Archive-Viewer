@@ -20,6 +20,15 @@ export interface AttachmentRecord {
   localPath: string | null;
 }
 
+export interface ParticipantRecord {
+  id: number;
+  conversationId: string;
+  userId: string | null;
+  displayName: string;
+  email: string | null;
+  avatarUrl: string | null;
+}
+
 export interface ArchiveMessage {
   id: string;
   conversationId: string;
@@ -93,6 +102,13 @@ export interface ExtractionProgress {
   deviceCode?: DeviceCodeInfo;
 }
 
+export interface ImportProgress {
+  phase: "selecting" | "counting" | "assets" | "chats" | "messages" | "finalizing" | "done" | "error";
+  message: string;
+  current?: number;
+  total?: number;
+}
+
 export interface ExtractionOptions {
   clientId: string;
   tenantId: string;
@@ -112,9 +128,16 @@ export interface SaveImageResult {
   path?: string;
 }
 
+export interface CurrentUser {
+  userId: string | null;
+  displayName: string;
+  email: string | null;
+}
+
 export interface AppSnapshot {
   stats: ArchiveStats;
   conversations: ConversationSummary[];
+  currentUser: CurrentUser | null;
 }
 
 export interface TeamsArchiveApi {
@@ -122,6 +145,8 @@ export interface TeamsArchiveApi {
   getMessages(conversationId: string, filters?: MessageFilters): Promise<ArchiveMessage[]>;
   getMessagePage(conversationId: string, request?: MessagePageRequest): Promise<MessagePage>;
   getConversationSenders(conversationId: string): Promise<string[]>;
+  getConversationParticipants(conversationId: string): Promise<ParticipantRecord[]>;
+  setCurrentUser(user: CurrentUser | null): Promise<CurrentUser | null>;
   search(query: string): Promise<SearchResult[]>;
   startExtraction(options: ExtractionOptions): Promise<ImportResult>;
   importJsonlDirectory(): Promise<ImportResult | null>;
@@ -131,4 +156,5 @@ export interface TeamsArchiveApi {
   openExternal(url: string): Promise<void>;
   saveImage(source: string, suggestedName?: string): Promise<SaveImageResult>;
   onExtractionProgress(callback: (progress: ExtractionProgress) => void): () => void;
+  onImportProgress(callback: (progress: ImportProgress) => void): () => void;
 }
