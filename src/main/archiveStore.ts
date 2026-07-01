@@ -76,6 +76,7 @@ interface GraphMessage {
     contentType?: string;
     contentUrl?: string;
     localPath?: string;
+    status?: string;
   }>;
 }
 
@@ -192,6 +193,7 @@ export class ArchiveStore {
         url TEXT,
         content_type TEXT,
         local_path TEXT,
+        status TEXT,
         raw_json TEXT,
         UNIQUE(message_id, conversation_id, name, url),
         FOREIGN KEY(message_id, conversation_id) REFERENCES messages(id, conversation_id) ON DELETE CASCADE
@@ -212,6 +214,7 @@ export class ArchiveStore {
       );
     `);
     this.ensureColumn("attachments", "local_path", "TEXT");
+    this.ensureColumn("attachments", "status", "TEXT");
   }
 
   private ensureColumn(table: string, column: string, definition: string): void {
@@ -459,7 +462,7 @@ export class ArchiveStore {
 
   private attachMessageRecords(conversationId: string, rows: Array<Omit<ArchiveMessage, "attachments" | "hasAttachments"> & { hasAttachments: 0 | 1 }>): ArchiveMessage[] {
     const attachments = this.db.prepare(`
-      SELECT id, message_id AS messageId, name, url, content_type AS contentType, local_path AS localPath
+      SELECT id, message_id AS messageId, name, url, content_type AS contentType, local_path AS localPath, status
       FROM attachments
       WHERE conversation_id = ? AND message_id = ?
       ORDER BY name ASC
@@ -468,7 +471,10 @@ export class ArchiveStore {
     return rows.map((row) => ({
       ...row,
       hasAttachments: row.hasAttachments === 1,
-      attachments: attachments.all(conversationId, row.id) as AttachmentRecord[]
+      attachments: (attachments.all(conversationId, row.id) as Array<Omit<AttachmentRecord, "available">>).map((attachment) => ({
+        ...attachment,
+        available: Boolean(attachment.localPath && fs.existsSync(attachment.localPath))
+      }))
     }));
   }
 
@@ -557,6 +563,7 @@ export class ArchiveStore {
     const messages = this.readJsonl<GraphMessageEnvelope>(path.join(directory, "chat_messages.jsonl"), errors);
     const webFiles = this.readJsonl<WebBackupFileRecord>(path.join(directory, "files.jsonl"), errors);
     const localAssets = this.importWebBackupAssets(directory, webFiles, errors);
+    const webFileMap = this.webBackupFileMap(webFiles);
     const chatMap = new Map(chats.map((chat) => [chat.id, chat]));
     const memberMap = new Map<string, NonNullable<GraphMemberEntry["member"]>[]>();
     for (const entry of members) {
@@ -571,7 +578,7 @@ export class ArchiveStore {
       for (const envelope of messages) {
         const chat = chatMap.get(envelope.chatId) ?? { id: envelope.chatId, topic: envelope.chatTopic, chatType: envelope.chatType };
         this.upsertConversationFromGraph(chat, memberMap.get(envelope.chatId) ?? []);
-        this.upsertMessageFromGraph(envelope.chatId, this.withLocalWebBackupAssets(envelope.message, localAssets));
+        this.upsertMessageFromGraph(envelope.chatId, this.withLocalWebBackupAssets(envelope.message, localAssets, webFileMap));
       }
       this.refreshConversationDates();
       this.backfillParticipantsFromMessages();
@@ -595,6 +602,7 @@ export class ArchiveStore {
 
     onProgress({ phase: "assets", message: "Preparing local image assets...", current: 0, total: totalMessages });
     const localAssets = this.importWebBackupAssets(directory, webFiles, errors);
+    const webFileMap = this.webBackupFileMap(webFiles);
     const chatMap = new Map(chats.map((chat) => [chat.id, chat]));
     const knownConversationIds = new Set<string>();
     const memberMap = new Map<string, NonNullable<GraphMemberEntry["member"]>[]>();
@@ -619,7 +627,7 @@ export class ArchiveStore {
           this.upsertConversationFromGraph(chat, memberMap.get(envelope.chatId) ?? []);
           knownConversationIds.add(envelope.chatId);
         }
-        this.upsertMessageFromGraph(envelope.chatId, this.withLocalWebBackupAssets(envelope.message, localAssets));
+        this.upsertMessageFromGraph(envelope.chatId, this.withLocalWebBackupAssets(envelope.message, localAssets, webFileMap));
       }
     });
 
@@ -800,6 +808,15 @@ export class ArchiveStore {
     return assets;
   }
 
+  private webBackupFileMap(files: WebBackupFileRecord[]): Map<string, WebBackupFileRecord> {
+    const records = new Map<string, WebBackupFileRecord>();
+    for (const file of files) {
+      if (file.fileId) records.set(file.fileId, file);
+      if (file.contentUrl) records.set(file.contentUrl, file);
+    }
+    return records;
+  }
+
   private resolveWebBackupSourceFile(directory: string, file: WebBackupFileRecord): string | null {
     const candidates = [file.absolutePath, path.join(directory, file.localPath)].filter((value): value is string => Boolean(value));
     const importRoot = fs.realpathSync(directory);
@@ -810,11 +827,17 @@ export class ArchiveStore {
     }) ?? null;
   }
 
-  private withLocalWebBackupAssets(message: GraphMessage, assets: Map<string, LocalAssetRecord>): GraphMessage {
-    if (assets.size === 0) return message;
+  private withLocalWebBackupAssets(message: GraphMessage, assets: Map<string, LocalAssetRecord>, fileRecords: Map<string, WebBackupFileRecord> = new Map()): GraphMessage {
+    if (assets.size === 0 && fileRecords.size === 0) return message;
     const rewrittenAttachments = (message.attachments ?? []).map((attachment) => {
       const asset = assets.get(attachment.id ?? "") ?? assets.get(attachment.contentUrl ?? "");
-      return asset ? { ...attachment, localPath: asset.localPath, contentUrl: asset.assetUrl, contentType: attachment.contentType ?? asset.contentType ?? undefined, name: attachment.name ?? asset.name } : attachment;
+      if (asset) {
+        return { ...attachment, localPath: asset.localPath, contentUrl: asset.assetUrl, contentType: attachment.contentType ?? asset.contentType ?? undefined, name: attachment.name ?? asset.name, status: "downloaded" };
+      }
+      const webFile = fileRecords.get(attachment.id ?? "") ?? fileRecords.get(attachment.contentUrl ?? "");
+      return webFile
+        ? { ...attachment, contentType: attachment.contentType ?? webFile.contentType ?? undefined, name: attachment.name ?? webFile.name, status: webFile.status ?? "unavailable" }
+        : attachment;
     });
 
     const rewrittenBody = message.body?.content ? this.rewriteHtmlImageSources(message.body.content, assets) : message.body?.content;
@@ -914,8 +937,8 @@ export class ArchiveStore {
 
     this.db.prepare("DELETE FROM attachments WHERE message_id = ? AND conversation_id = ?").run(message.id, conversationId);
     for (const attachment of attachments) {
-      this.db.prepare("INSERT OR IGNORE INTO attachments (message_id, conversation_id, name, url, content_type, local_path, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .run(message.id, conversationId, safeText(attachment.name, "Attachment"), attachment.contentUrl ?? null, attachment.contentType ?? null, attachment.localPath ?? null, JSON.stringify(attachment));
+      this.db.prepare("INSERT OR IGNORE INTO attachments (message_id, conversation_id, name, url, content_type, local_path, status, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(message.id, conversationId, safeText(attachment.name, "Attachment"), attachment.contentUrl ?? null, attachment.contentType ?? null, attachment.localPath ?? null, attachment.status ?? null, JSON.stringify(attachment));
     }
   }
 

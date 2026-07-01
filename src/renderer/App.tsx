@@ -5,6 +5,7 @@ import {
   ArrowUp,
   CalendarDays,
   Download,
+  FileWarning,
   FileJson,
   FileText,
   Filter,
@@ -296,6 +297,15 @@ export default function App(): ReactElement {
     }
   }
 
+  async function openArchiveFile(source: string): Promise<void> {
+    try {
+      const opened = await window.teamsArchive.openArchiveFile(source);
+      if (!opened) setNotice("File is not available in the local backup.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   return (
     <div className="app-shell">
       <nav className="rail">
@@ -443,7 +453,7 @@ export default function App(): ReactElement {
               findQuery={chatFindCommittedQuery}
               activeMessageId={activeFindMessageId}
               onLoadOlder={loadOlderMessages}
-              onOpenExternal={(url) => window.teamsArchive.openExternal(url)}
+              onOpenFile={openArchiveFile}
               onOpenImage={setImageViewer}
             />
 
@@ -731,7 +741,7 @@ function MessageTimeline(props: {
   findQuery: string;
   activeMessageId: string | null;
   onLoadOlder(): void;
-  onOpenExternal(url: string): void;
+  onOpenFile(source: string): void;
   onOpenImage(image: ImageViewerState): void;
 }): ReactElement {
   let lastDay = "";
@@ -786,20 +796,26 @@ function MessageTimeline(props: {
                 />
                 {message.attachments.length > 0 && (
                   <div className="attachments">
-                    {message.attachments.map((attachment) => (
-                      <button
-                        key={attachment.id}
-                        onClick={() => {
-                          if (!attachment.url) return;
-                          if (isImageAttachment(attachment)) props.onOpenImage({ source: attachment.url, name: attachment.name });
-                          else props.onOpenExternal(attachment.url);
-                        }}
-                      >
-                        <Paperclip size={15} />
-                        {attachment.name}
-                        {attachment.url && <Link size={13} />}
-                      </button>
-                    ))}
+                    {message.attachments.map((attachment) => {
+                      const available = attachment.available && Boolean(attachment.url);
+                      return (
+                        <button
+                          key={attachment.id}
+                          className={available ? "" : "unavailable"}
+                          disabled={!available}
+                          title={available ? attachment.name : `${attachment.name} is not available in this backup`}
+                          onClick={() => {
+                            if (!attachment.url || !available) return;
+                            if (isImageAttachment(attachment)) props.onOpenImage({ source: attachment.url, name: attachment.name });
+                            else props.onOpenFile(attachment.url);
+                          }}
+                        >
+                          {available ? <Paperclip size={15} /> : <FileWarning size={15} />}
+                          {attachment.name}
+                          {available ? <Link size={13} /> : <span className="attachment-status">{attachment.status ?? "not available"}</span>}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>

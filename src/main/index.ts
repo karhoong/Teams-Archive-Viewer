@@ -288,6 +288,14 @@ function registerIpc(): void {
     if (/^https?:\/\//i.test(url)) await shell.openExternal(url);
   });
 
+  ipcMain.handle("archive:openArchiveFile", async (_event, source: string) => {
+    const archiveFile = decodeArchiveFileUrl(source) ?? (source.startsWith("file://") ? fileURLToPath(source) : null);
+    if (!archiveFile || !store.isAllowedArchiveFile(archiveFile)) return false;
+    const error = await shell.openPath(archiveFile);
+    if (error) throw new Error(error);
+    return true;
+  });
+
   ipcMain.handle("archive:saveImage", async (_event, source: string, suggestedName?: string) => {
     const image = imageDataFromSource(source, suggestedName);
     const result = await dialog.showSaveDialog({

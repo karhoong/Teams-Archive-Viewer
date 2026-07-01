@@ -137,6 +137,7 @@ describe("ArchiveStore", () => {
 
     const teamsImageUrl = "https://as-prod.asyncgw.teams.microsoft.com/image.jpg";
     const profileImageUrl = "https://teams.cloud.microsoft/profilepicturev2/?displayname=Ava";
+    const queuedPdfUrl = "https://example.invalid/feedback.pdf?download=1";
     fs.writeFileSync(path.join(backup, "files.jsonl"), `${JSON.stringify({
       fileId: "f1",
       chatId: "web-chat",
@@ -161,6 +162,18 @@ describe("ArchiveStore", () => {
       contentUrl: profileImageUrl,
       localPath: "files/_profiles/Ava-abc123def0.jpg",
       source: "teams-web-dom"
+    })}\n${JSON.stringify({
+      fileId: "pdf1",
+      chatId: "web-chat",
+      chatTopic: "Web Backup",
+      messageId: "m2",
+      name: "Feedback.pdf",
+      kind: "file",
+      status: "queued",
+      contentType: "application/pdf",
+      contentUrl: queuedPdfUrl,
+      localPath: "files/Web Backup/m2-Feedback.pdf",
+      source: "teams-web-dom"
     })}\n`);
     fs.writeFileSync(path.join(backup, "chat_messages.jsonl"), `${JSON.stringify({
       chatId: "web-chat",
@@ -171,20 +184,39 @@ describe("ArchiveStore", () => {
         from: { user: { id: "u1", displayName: "Ava" } },
         attachments: [{ id: "f1", name: "image.jpg", contentType: "image/jpeg", contentUrl: teamsImageUrl }]
       }
+    })}\n${JSON.stringify({
+      chatId: "web-chat",
+      message: {
+        id: "m2",
+        createdDateTime: "2026-01-01T00:01:00Z",
+        body: { content: "<p>Queued file</p>" },
+        from: { user: { id: "u1", displayName: "Ava" } },
+        attachments: [{ id: "pdf1", name: "Feedback.pdf", contentType: "application/pdf", contentUrl: queuedPdfUrl }]
+      }
     })}\n`);
 
     const result = store.importJsonlDirectory(backup);
-    const message = store.getMessages("web-chat")[0];
+    const messages = store.getMessages("web-chat");
+    const message = messages.find((item) => item.id === "m1");
+    const queuedMessage = messages.find((item) => item.id === "m2");
 
     expect(result.errors).toEqual([]);
-    expect(message.bodyHtml).toContain("archive-file://local/");
-    expect(message.bodyHtml).not.toContain(`src="${teamsImageUrl}"`);
-    expect(message.bodyHtml).not.toContain("crossorigin");
-    expect(message.attachments[0].url).toMatch(/^archive-file:\/\/local\//);
-    expect(message.attachments[0].localPath).toContain(path.join("web-backup-assets"));
-    expect(fs.existsSync(message.attachments[0].localPath ?? "")).toBe(true);
+    expect(message?.bodyHtml).toContain("archive-file://local/");
+    expect(message?.bodyHtml).not.toContain(`src="${teamsImageUrl}"`);
+    expect(message?.bodyHtml).not.toContain("crossorigin");
+    expect(message?.attachments[0].url).toMatch(/^archive-file:\/\/local\//);
+    expect(message?.attachments[0].localPath).toContain(path.join("web-backup-assets"));
+    expect(message?.attachments[0].available).toBe(true);
+    expect(fs.existsSync(message?.attachments[0].localPath ?? "")).toBe(true);
+    expect(queuedMessage?.attachments[0]).toMatchObject({
+      name: "Feedback.pdf",
+      url: queuedPdfUrl,
+      localPath: null,
+      status: "queued",
+      available: false
+    });
     expect(store.getConversationParticipants("web-chat")[0].avatarUrl).toMatch(/^archive-file:\/\/local\//);
-    expect(message.senderAvatarUrl).toMatch(/^archive-file:\/\/local\//);
+    expect(message?.senderAvatarUrl).toMatch(/^archive-file:\/\/local\//);
   });
 
   it("backfills participant counts from message senders when members are missing", () => {

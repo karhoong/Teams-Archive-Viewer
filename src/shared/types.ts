@@ -19,6 +19,8 @@ export interface AttachmentRecord {
   url: string | null;
   contentType: string | null;
   localPath: string | null;
+  status: string | null;
+  available: boolean;
 }
 
 export interface ParticipantRecord {
@@ -163,6 +165,7 @@ export interface TeamsArchiveApi {
   seedDemoData(): Promise<ImportResult>;
   resetArchive(): Promise<ImportResult>;
   openExternal(url: string): Promise<void>;
+  openArchiveFile(source: string): Promise<boolean>;
   saveImage(source: string, suggestedName?: string): Promise<SaveImageResult>;
   onExtractionProgress(callback: (progress: ExtractionProgress) => void): () => void;
   onImportProgress(callback: (progress: ImportProgress) => void): () => void;
