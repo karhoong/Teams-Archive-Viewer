@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { ArchiveStore } from "./archiveStore";
 import { GraphExtractor } from "./graphExtractor";
 import type { ExtractionOptions } from "../shared/types";
@@ -11,6 +12,7 @@ let store: ArchiveStore;
 
 const APP_NAME = "Teams Archive Viewer";
 const APP_ID = "com.personal-lab.teams-archive-viewer";
+const imageExtensions = new Set([".avif", ".bmp", ".gif", ".jpg", ".jpeg", ".png", ".svg", ".webp"]);
 
 app.setName(APP_NAME);
 app.setAppUserModelId(APP_ID);
@@ -101,6 +103,17 @@ function registerArchiveFileProtocol(): void {
   });
 }
 
+function decodeArchiveFileUrl(source: string): string | null {
+  try {
+    const url = new URL(source);
+    if (url.protocol !== "archive-file:" || url.hostname !== "local") return null;
+    const encoded = url.pathname.replace(/^\/+/, "");
+    return Buffer.from(encoded, "base64url").toString("utf8");
+  } catch {
+    return null;
+  }
+}
+
 function mimeTypeForFile(file: string): string {
   switch (path.extname(file).toLowerCase()) {
     case ".avif": return "image/avif";
@@ -113,6 +126,62 @@ function mimeTypeForFile(file: string): string {
     case ".webp": return "image/webp";
     default: return "application/octet-stream";
   }
+}
+
+function extensionForMimeType(mimeType: string): string {
+  switch (mimeType.toLowerCase()) {
+    case "image/avif": return ".avif";
+    case "image/bmp": return ".bmp";
+    case "image/gif": return ".gif";
+    case "image/jpeg": return ".jpg";
+    case "image/png": return ".png";
+    case "image/svg+xml": return ".svg";
+    case "image/webp": return ".webp";
+    default: return ".png";
+  }
+}
+
+function safeImageFilename(name: string | undefined, fallbackExtension: string): string {
+  const cleaned = (name ?? "image").replace(/[<>:"/\\|?*\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim() || "image";
+  const extension = path.extname(cleaned);
+  return imageExtensions.has(extension.toLowerCase()) ? cleaned : `${cleaned}${fallbackExtension}`;
+}
+
+function imageDataFromSource(source: string, suggestedName?: string): { data: Buffer; defaultName: string; mimeType: string } {
+  const archiveFile = decodeArchiveFileUrl(source);
+  if (archiveFile) {
+    if (!store.isAllowedArchiveFile(archiveFile)) throw new Error("Image is outside the archive folder.");
+    const mimeType = mimeTypeForFile(archiveFile);
+    return {
+      data: fs.readFileSync(archiveFile),
+      defaultName: safeImageFilename(suggestedName ?? path.basename(archiveFile), extensionForMimeType(mimeType)),
+      mimeType
+    };
+  }
+
+  if (source.startsWith("file://")) {
+    const file = fileURLToPath(source);
+    if (!store.isAllowedArchiveFile(file)) throw new Error("Image is outside the archive folder.");
+    const mimeType = mimeTypeForFile(file);
+    return {
+      data: fs.readFileSync(file),
+      defaultName: safeImageFilename(suggestedName ?? path.basename(file), extensionForMimeType(mimeType)),
+      mimeType
+    };
+  }
+
+  const dataMatch = source.match(/^data:([^;,]+)?(;base64)?,(.*)$/s);
+  if (dataMatch) {
+    const mimeType = dataMatch[1] || "image/png";
+    const data = dataMatch[2] ? Buffer.from(dataMatch[3], "base64") : Buffer.from(decodeURIComponent(dataMatch[3]), "utf8");
+    return {
+      data,
+      defaultName: safeImageFilename(suggestedName, extensionForMimeType(mimeType)),
+      mimeType
+    };
+  }
+
+  throw new Error("Only local archive images can be saved.");
 }
 
 function createWindow(): void {
@@ -198,6 +267,22 @@ function registerIpc(): void {
 
   ipcMain.handle("archive:openExternal", async (_event, url: string) => {
     if (/^https?:\/\//i.test(url)) await shell.openExternal(url);
+  });
+
+  ipcMain.handle("archive:saveImage", async (_event, source: string, suggestedName?: string) => {
+    const image = imageDataFromSource(source, suggestedName);
+    const result = await dialog.showSaveDialog({
+      title: "Save image",
+      defaultPath: image.defaultName,
+      filters: [
+        { name: "Images", extensions: ["avif", "bmp", "gif", "jpg", "jpeg", "png", "svg", "webp"] },
+        { name: "All files", extensions: ["*"] }
+      ]
+    });
+    if (result.canceled || !result.filePath) return { saved: false };
+
+    fs.writeFileSync(result.filePath, image.data);
+    return { saved: true, path: result.filePath };
   });
 
   ipcMain.handle("extraction:start", async (event, options: ExtractionOptions) => {

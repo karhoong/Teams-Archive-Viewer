@@ -13,6 +13,7 @@ const api: TeamsArchiveApi = {
   seedDemoData: () => ipcRenderer.invoke("archive:seedDemoData"),
   resetArchive: () => ipcRenderer.invoke("archive:reset"),
   openExternal: (url: string) => ipcRenderer.invoke("archive:openExternal", url),
+  saveImage: (source: string, suggestedName?: string) => ipcRenderer.invoke("archive:saveImage", source, suggestedName),
   onExtractionProgress: (callback: (progress: ExtractionProgress) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, progress: ExtractionProgress) => callback(progress);
     ipcRenderer.on("extraction:progress", listener);

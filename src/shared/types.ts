@@ -107,6 +107,11 @@ export interface ImportResult {
   errors: string[];
 }
 
+export interface SaveImageResult {
+  saved: boolean;
+  path?: string;
+}
+
 export interface AppSnapshot {
   stats: ArchiveStats;
   conversations: ConversationSummary[];
@@ -124,5 +129,6 @@ export interface TeamsArchiveApi {
   seedDemoData(): Promise<ImportResult>;
   resetArchive(): Promise<ImportResult>;
   openExternal(url: string): Promise<void>;
+  saveImage(source: string, suggestedName?: string): Promise<SaveImageResult>;
   onExtractionProgress(callback: (progress: ExtractionProgress) => void): () => void;
 }

@@ -16,10 +16,13 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
-  Users
+  Users,
+  X,
+  ZoomIn,
+  ZoomOut
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { ReactElement } from "react";
+import type { MouseEvent, ReactElement } from "react";
 import type {
   ArchiveMessage,
   AppSnapshot,
@@ -40,6 +43,7 @@ const defaultExtraction: ExtractionOptions = {
 const messagePageSize = 80;
 
 type ActiveView = "chats" | "search" | "storage";
+type ImageViewerState = { source: string; name: string };
 
 export default function App(): ReactElement {
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
@@ -59,6 +63,7 @@ export default function App(): ReactElement {
   const [showExtract, setShowExtract] = useState(false);
   const [extractionOptions, setExtractionOptions] = useState(defaultExtraction);
   const [notice, setNotice] = useState<string | null>(null);
+  const [imageViewer, setImageViewer] = useState<ImageViewerState | null>(null);
 
   async function refresh(preferredConversationId = selectedId): Promise<void> {
     const next = await window.teamsArchive.getSnapshot();
@@ -175,6 +180,15 @@ export default function App(): ReactElement {
     }
   }
 
+  async function saveImage(source: string, name: string): Promise<void> {
+    try {
+      const result = await window.teamsArchive.saveImage(source, name);
+      if (result.saved) setNotice(`Saved image to ${result.path}`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   return (
     <div className="app-shell">
       <nav className="rail">
@@ -275,6 +289,7 @@ export default function App(): ReactElement {
               totalCount={messageTotal}
               onLoadOlder={loadOlderMessages}
               onOpenExternal={(url) => window.teamsArchive.openExternal(url)}
+              onOpenImage={setImageViewer}
             />
 
             <footer className="composer-readonly">
@@ -293,6 +308,14 @@ export default function App(): ReactElement {
           extracting={extracting}
           onClose={() => setShowExtract(false)}
           onStart={startExtraction}
+        />
+      )}
+
+      {imageViewer && (
+        <ImageViewer
+          image={imageViewer}
+          onClose={() => setImageViewer(null)}
+          onSave={() => saveImage(imageViewer.source, imageViewer.name)}
         />
       )}
 
@@ -430,8 +453,18 @@ function MessageTimeline(props: {
   totalCount: number;
   onLoadOlder(): void;
   onOpenExternal(url: string): void;
+  onOpenImage(image: ImageViewerState): void;
 }): ReactElement {
   let lastDay = "";
+  function handleMessageContentClick(event: MouseEvent<HTMLDivElement>): void {
+    const image = (event.target as HTMLElement).closest("img");
+    if (!image) return;
+    const source = image.getAttribute("src");
+    if (!source) return;
+    const name = image.getAttribute("title") || image.getAttribute("alt") || "image";
+    props.onOpenImage({ source, name });
+  }
+
   return (
     <section className="timeline">
       <div className="timeline-pager">
@@ -462,12 +495,20 @@ function MessageTimeline(props: {
                 </div>
                 <div
                   className="message-content"
+                  onClick={handleMessageContentClick}
                   dangerouslySetInnerHTML={{ __html: sanitizeMessageHtml(message.deletedAt ? "<i>Message deleted</i>" : message.bodyHtml || message.bodyText) }}
                 />
                 {message.attachments.length > 0 && (
                   <div className="attachments">
                     {message.attachments.map((attachment) => (
-                      <button key={attachment.id} onClick={() => attachment.url && props.onOpenExternal(attachment.url)}>
+                      <button
+                        key={attachment.id}
+                        onClick={() => {
+                          if (!attachment.url) return;
+                          if (isImageAttachment(attachment)) props.onOpenImage({ source: attachment.url, name: attachment.name });
+                          else props.onOpenExternal(attachment.url);
+                        }}
+                      >
                         <Paperclip size={15} />
                         {attachment.name}
                         {attachment.url && <Link size={13} />}
@@ -481,6 +522,50 @@ function MessageTimeline(props: {
         );
       })}
     </section>
+  );
+}
+
+function ImageViewer(props: { image: ImageViewerState; onClose(): void; onSave(): void }): ReactElement {
+  const [zoom, setZoom] = useState(1);
+
+  useEffect(() => {
+    setZoom(1);
+  }, [props.image.source]);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent): void {
+      if (event.key === "Escape") props.onClose();
+      if ((event.metaKey || event.ctrlKey) && event.key === "=") {
+        event.preventDefault();
+        setZoom((value) => Math.min(4, value + 0.25));
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key === "-") {
+        event.preventDefault();
+        setZoom((value) => Math.max(0.25, value - 0.25));
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [props.onClose]);
+
+  return (
+    <div className="modal-backdrop image-viewer-backdrop" onMouseDown={props.onClose}>
+      <section className="image-viewer" onMouseDown={(event) => event.stopPropagation()}>
+        <header>
+          <strong>{props.image.name}</strong>
+          <div className="image-viewer-actions">
+            <button className="icon-button" onClick={() => setZoom((value) => Math.max(0.25, value - 0.25))} title="Zoom out"><ZoomOut size={17} /></button>
+            <button onClick={() => setZoom(1)} title="Reset zoom">{Math.round(zoom * 100)}%</button>
+            <button className="icon-button" onClick={() => setZoom((value) => Math.min(4, value + 0.25))} title="Zoom in"><ZoomIn size={17} /></button>
+            <button onClick={props.onSave} title="Save image"><Download size={16} /> Download</button>
+            <button className="icon-button" onClick={props.onClose} title="Close"><X size={18} /></button>
+          </div>
+        </header>
+        <div className="image-viewer-stage">
+          <img src={props.image.source} alt={props.image.name} style={{ width: `${zoom * 100}%` }} />
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -530,6 +615,11 @@ function ExtractionPanel(props: {
 
 function initials(value: string): string {
   return value.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "A";
+}
+
+function isImageAttachment(attachment: ArchiveMessage["attachments"][number]): boolean {
+  if (attachment.contentType?.toLowerCase().startsWith("image/")) return true;
+  return /\.(avif|bmp|gif|jpe?g|png|svg|webp)$/i.test(attachment.name);
 }
 
 function sanitizeMessageHtml(value: string): string {
