@@ -23,7 +23,7 @@ import {
   ZoomIn,
   ZoomOut
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { MouseEvent, ReactElement } from "react";
 import type {
   ArchiveMessage,
@@ -61,6 +61,9 @@ export default function App(): ReactElement {
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [query, setQuery] = useState("");
   const [chatFindQuery, setChatFindQuery] = useState("");
+  const [chatFindCommittedQuery, setChatFindCommittedQuery] = useState("");
+  const [chatFindMatches, setChatFindMatches] = useState<string[]>([]);
+  const [chatFindLoading, setChatFindLoading] = useState(false);
   const [activeFindIndex, setActiveFindIndex] = useState(0);
   const [focusedMessageId, setFocusedMessageId] = useState<string | null>(null);
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
@@ -77,6 +80,7 @@ export default function App(): ReactElement {
   const [notice, setNotice] = useState<string | null>(null);
   const [imageViewer, setImageViewer] = useState<ImageViewerState | null>(null);
   const [participants, setParticipants] = useState<ParticipantRecord[]>([]);
+  const findRequestRef = useRef(0);
 
   async function refresh(preferredConversationId = selectedId): Promise<void> {
     const next = await window.teamsArchive.getSnapshot();
@@ -103,6 +107,7 @@ export default function App(): ReactElement {
       setMessageTotal(0);
       setSenders([]);
       setParticipants([]);
+      resetChatFind();
       return;
     }
     let cancelled = false;
@@ -140,25 +145,68 @@ export default function App(): ReactElement {
   const currentUser = snapshot?.currentUser ?? null;
   const hasData = (snapshot?.stats.messages ?? 0) > 0;
   const loadedMessageCount = messages.length;
-  const findMatches = useMemo(() => {
-    const needle = chatFindQuery.trim().toLowerCase();
-    if (!needle) return [];
-    return messages.filter((message) => message.bodyText.toLowerCase().includes(needle)).map((message) => message.id);
-  }, [messages, chatFindQuery]);
-  const activeFindMessageId = findMatches[activeFindIndex] ?? focusedMessageId;
+  const chatFindDirty = chatFindQuery.trim() !== chatFindCommittedQuery;
+  const activeFindMessageId = chatFindMatches[activeFindIndex] ?? focusedMessageId;
+  const chatFindCounter = chatFindLoading
+    ? "Finding..."
+    : !chatFindQuery.trim()
+      ? "0/0"
+      : chatFindDirty
+        ? "Press Enter"
+        : `${chatFindMatches.length ? activeFindIndex + 1 : 0}/${chatFindMatches.length}`;
 
   useEffect(() => {
-    if (findMatches.length === 0) {
+    if (chatFindMatches.length === 0) {
       setActiveFindIndex(0);
       return;
     }
-    const focusedIndex = focusedMessageId ? findMatches.indexOf(focusedMessageId) : -1;
+    const focusedIndex = focusedMessageId ? chatFindMatches.indexOf(focusedMessageId) : -1;
     if (focusedIndex >= 0) {
       setActiveFindIndex(focusedIndex);
       return;
     }
-    setActiveFindIndex((index) => Math.min(index, findMatches.length - 1));
-  }, [findMatches, focusedMessageId]);
+    setActiveFindIndex((index) => Math.min(index, chatFindMatches.length - 1));
+  }, [chatFindMatches, focusedMessageId]);
+
+  function resetChatFind(): void {
+    findRequestRef.current += 1;
+    setChatFindQuery("");
+    setChatFindCommittedQuery("");
+    setChatFindMatches([]);
+    setChatFindLoading(false);
+    setActiveFindIndex(0);
+  }
+
+  async function runChatFind(): Promise<void> {
+    const conversationId = selectedId;
+    const needle = chatFindQuery.trim();
+    if (!conversationId || !needle) {
+      resetChatFind();
+      setFocusedMessageId(null);
+      return;
+    }
+
+    const requestId = findRequestRef.current + 1;
+    findRequestRef.current = requestId;
+    setChatFindLoading(true);
+    try {
+      const result = await window.teamsArchive.findInConversation(conversationId, needle, filters);
+      if (findRequestRef.current !== requestId) return;
+      setChatFindCommittedQuery(needle);
+      setChatFindMatches(result.messageIds);
+      setActiveFindIndex(0);
+      setFocusedMessageId(result.messageIds[0] ?? null);
+    } finally {
+      if (findRequestRef.current === requestId) setChatFindLoading(false);
+    }
+  }
+
+  function moveFindMatch(delta: number): void {
+    if (chatFindMatches.length === 0 || chatFindDirty || chatFindLoading) return;
+    const nextIndex = (activeFindIndex + delta + chatFindMatches.length) % chatFindMatches.length;
+    setActiveFindIndex(nextIndex);
+    setFocusedMessageId(chatFindMatches[nextIndex]);
+  }
 
   async function loadOlderMessages(): Promise<void> {
     if (!selectedId || !messageCursor || loadingMessages) return;
@@ -293,6 +341,8 @@ export default function App(): ReactElement {
                   setSelectedId(result.conversationId);
                   setFocusedMessageId(result.messageId);
                   setChatFindQuery(query.trim());
+                  setChatFindCommittedQuery(query.trim());
+                  setChatFindMatches([result.messageId]);
                   setActiveView("chats");
                 }}
               />
@@ -303,8 +353,7 @@ export default function App(): ReactElement {
                 onSelect={(conversationId) => {
                   setSelectedId(conversationId);
                   setFocusedMessageId(null);
-                  setChatFindQuery("");
-                  setActiveFindIndex(0);
+                  resetChatFind();
                 }}
               />
             )}
@@ -359,15 +408,28 @@ export default function App(): ReactElement {
                 <input
                   value={chatFindQuery}
                   onChange={(event) => {
-                    setChatFindQuery(event.target.value);
-                    setFocusedMessageId(null);
-                    setActiveFindIndex(0);
+                    const nextQuery = event.target.value;
+                    setChatFindQuery(nextQuery);
+                    if (!nextQuery.trim()) {
+                      setChatFindCommittedQuery("");
+                      setChatFindMatches([]);
+                      setActiveFindIndex(0);
+                      setFocusedMessageId(null);
+                    }
+                  }}
+                  onBlur={() => {
+                    if (chatFindQuery.trim() && chatFindQuery.trim() !== chatFindCommittedQuery) void runChatFind();
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter") return;
+                    event.preventDefault();
+                    void runChatFind();
                   }}
                   placeholder="Find in chat"
                 />
-                <span>{chatFindQuery.trim() ? `${findMatches.length ? activeFindIndex + 1 : 0}/${findMatches.length}` : "0/0"}</span>
-                <button disabled={findMatches.length === 0} onClick={() => setActiveFindIndex((index) => (index + findMatches.length - 1) % findMatches.length)} title="Previous match"><ArrowUp size={15} /></button>
-                <button disabled={findMatches.length === 0} onClick={() => setActiveFindIndex((index) => (index + 1) % findMatches.length)} title="Next match"><ArrowDown size={15} /></button>
+                <span>{chatFindCounter}</span>
+                <button disabled={chatFindMatches.length === 0 || chatFindDirty || chatFindLoading} onClick={() => moveFindMatch(-1)} title="Previous match"><ArrowUp size={15} /></button>
+                <button disabled={chatFindMatches.length === 0 || chatFindDirty || chatFindLoading} onClick={() => moveFindMatch(1)} title="Next match"><ArrowDown size={15} /></button>
               </div>
             </section>
 
@@ -378,7 +440,7 @@ export default function App(): ReactElement {
               loadedCount={loadedMessageCount}
               totalCount={messageTotal}
               currentUser={currentUser}
-              findQuery={chatFindQuery}
+              findQuery={chatFindCommittedQuery}
               activeMessageId={activeFindMessageId}
               onLoadOlder={loadOlderMessages}
               onOpenExternal={(url) => window.teamsArchive.openExternal(url)}

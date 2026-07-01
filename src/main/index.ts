@@ -253,6 +253,7 @@ function registerIpc(): void {
   ipcMain.handle("archive:getConversationParticipants", (_event, conversationId: string) => store.getConversationParticipants(conversationId));
   ipcMain.handle("archive:setCurrentUser", (_event, user) => store.setCurrentUser(user));
   ipcMain.handle("archive:search", (_event, query: string) => store.search(query));
+  ipcMain.handle("archive:findInConversation", (_event, conversationId: string, query: string, filters = {}) => store.findInConversation(conversationId, query, filters));
   ipcMain.handle("archive:seedDemoData", () => store.seedDemoData());
   ipcMain.handle("archive:reset", () => store.resetArchive());
 

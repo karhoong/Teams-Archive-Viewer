@@ -249,5 +249,8 @@ describe("ArchiveStore", () => {
     const aroundPage = store.getMessagePage("c3", { limit: 10, aroundMessageId: "m050" });
     expect(aroundPage.messages.map((message) => message.id)).toContain("m050");
     expect(aroundPage.messages.at(-1)?.bodyText).toBe("Message 50");
+
+    const findResult = store.findInConversation("c3", "Message 50");
+    expect(findResult).toEqual({ messageIds: ["m050"], total: 1 });
   });
 });

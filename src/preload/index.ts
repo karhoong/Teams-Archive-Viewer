@@ -9,6 +9,7 @@ const api: TeamsArchiveApi = {
   getConversationParticipants: (conversationId: string) => ipcRenderer.invoke("archive:getConversationParticipants", conversationId),
   setCurrentUser: (user: CurrentUser | null) => ipcRenderer.invoke("archive:setCurrentUser", user),
   search: (query: string) => ipcRenderer.invoke("archive:search", query),
+  findInConversation: (conversationId: string, query: string, filters?: MessageFilters) => ipcRenderer.invoke("archive:findInConversation", conversationId, query, filters),
   startExtraction: (options: ExtractionOptions) => ipcRenderer.invoke("extraction:start", options),
   importJsonlDirectory: () => ipcRenderer.invoke("archive:importJsonlDirectory"),
   importHtmlDirectory: () => ipcRenderer.invoke("archive:importHtmlDirectory"),

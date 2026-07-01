@@ -525,6 +525,7 @@ mark.find-hit { padding: 0 2px; }
   display: block;
   max-width: 340px;
   margin: 0 0 8px;
+  margin-inline-start: 0;
   padding: 7px 10px 8px 11px;
   background: #f7f7fb;
   border: 1px solid #deddea;

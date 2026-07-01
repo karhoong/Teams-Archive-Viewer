@@ -64,6 +64,11 @@ export interface SearchResult {
   snippet: string;
 }
 
+export interface ConversationFindResult {
+  messageIds: string[];
+  total: number;
+}
+
 export interface MessageFilters {
   query?: string;
   sender?: string;
@@ -151,6 +156,7 @@ export interface TeamsArchiveApi {
   getConversationParticipants(conversationId: string): Promise<ParticipantRecord[]>;
   setCurrentUser(user: CurrentUser | null): Promise<CurrentUser | null>;
   search(query: string): Promise<SearchResult[]>;
+  findInConversation(conversationId: string, query: string, filters?: MessageFilters): Promise<ConversationFindResult>;
   startExtraction(options: ExtractionOptions): Promise<ImportResult>;
   importJsonlDirectory(): Promise<ImportResult | null>;
   importHtmlDirectory(): Promise<ImportResult | null>;

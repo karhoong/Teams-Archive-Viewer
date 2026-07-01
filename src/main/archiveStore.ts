@@ -8,6 +8,7 @@ import type {
   ArchiveMessage,
   ArchiveStats,
   AttachmentRecord,
+  ConversationFindResult,
   ConversationSummary,
   CurrentUser,
   ImportProgress,
@@ -270,6 +271,26 @@ export class ArchiveStore {
     return this.queryMessages(conversationId, filters, "ASC");
   }
 
+  findInConversation(conversationId: string, query: string, filters: MessageFilters = {}): ConversationFindResult {
+    const needle = safeText(query);
+    if (!needle) return { messageIds: [], total: 0 };
+    const scopedFilters = { ...filters };
+    delete scopedFilters.query;
+    const filterClauses = this.messageFilterClauses(scopedFilters);
+    const rows = this.db.prepare(`
+      SELECT m.id
+      FROM messages m
+      WHERE ${["m.conversation_id = @conversationId", "m.body_text LIKE @query ESCAPE '\\'", ...filterClauses.clauses].join(" AND ")}
+      ORDER BY COALESCE(m.created_at, '') ASC, m.id ASC
+    `).all({
+      ...filterClauses.params,
+      conversationId,
+      query: `%${this.escapeLike(needle)}%`
+    }) as Array<{ id: string }>;
+    const messageIds = rows.map((row) => row.id);
+    return { messageIds, total: messageIds.length };
+  }
+
   getMessagePage(conversationId: string, request: MessagePageRequest = {}): MessagePage {
     const filters = request.filters ?? {};
     const limit = Math.min(Math.max(request.limit ?? 80, 1), 200);
@@ -462,6 +483,10 @@ export class ArchiveStore {
     if (filters.showEdited) clauses.push("m.edited_at IS NOT NULL");
     if (filters.query) { clauses.push("m.body_text LIKE @query"); params.query = `%${filters.query}%`; }
     return { clauses, params };
+  }
+
+  private escapeLike(value: string): string {
+    return value.replace(/[\\%_]/g, (match) => `\\${match}`);
   }
 
   private toFtsQuery(query: string): string {
