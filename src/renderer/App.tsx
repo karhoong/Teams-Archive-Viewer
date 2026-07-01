@@ -18,7 +18,7 @@ import {
   Sparkles,
   Users
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ReactElement } from "react";
 import type {
   ArchiveMessage,
@@ -37,6 +37,8 @@ const defaultExtraction: ExtractionOptions = {
   includeInlineImages: true
 };
 
+const messagePageSize = 80;
+
 type ActiveView = "chats" | "search" | "storage";
 
 export default function App(): ReactElement {
@@ -44,8 +46,13 @@ export default function App(): ReactElement {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<ActiveView>("chats");
   const [messages, setMessages] = useState<ArchiveMessage[]>([]);
+  const [messageCursor, setMessageCursor] = useState<string | null>(null);
+  const [hasOlderMessages, setHasOlderMessages] = useState(false);
+  const [messageTotal, setMessageTotal] = useState(0);
+  const [loadingMessages, setLoadingMessages] = useState(false);
   const [query, setQuery] = useState("");
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [senders, setSenders] = useState<string[]>([]);
   const [filters, setFilters] = useState<MessageFilters>({});
   const [progress, setProgress] = useState<ExtractionProgress | null>(null);
   const [extracting, setExtracting] = useState(false);
@@ -68,9 +75,29 @@ export default function App(): ReactElement {
   useEffect(() => {
     if (!selectedId) {
       setMessages([]);
+      setMessageCursor(null);
+      setHasOlderMessages(false);
+      setMessageTotal(0);
+      setSenders([]);
       return;
     }
-    window.teamsArchive.getMessages(selectedId, filters).then(setMessages);
+    let cancelled = false;
+    setLoadingMessages(true);
+    window.teamsArchive.getMessagePage(selectedId, { filters, limit: messagePageSize }).then((page) => {
+      if (cancelled) return;
+      setMessages(page.messages);
+      setMessageCursor(page.nextCursor);
+      setHasOlderMessages(page.hasMore);
+      setMessageTotal(page.total);
+    }).finally(() => {
+      if (!cancelled) setLoadingMessages(false);
+    });
+
+    window.teamsArchive.getConversationSenders(selectedId).then((nextSenders) => {
+      if (!cancelled) setSenders(nextSenders);
+    });
+
+    return () => { cancelled = true; };
   }, [selectedId, filters]);
 
   useEffect(() => {
@@ -84,7 +111,21 @@ export default function App(): ReactElement {
   const conversations = snapshot?.conversations ?? [];
   const selected = conversations.find((conversation) => conversation.id === selectedId) ?? null;
   const hasData = (snapshot?.stats.messages ?? 0) > 0;
-  const senders = useMemo(() => Array.from(new Set(messages.map((message) => message.senderName))).sort(), [messages]);
+  const loadedMessageCount = messages.length;
+
+  async function loadOlderMessages(): Promise<void> {
+    if (!selectedId || !messageCursor || loadingMessages) return;
+    setLoadingMessages(true);
+    try {
+      const page = await window.teamsArchive.getMessagePage(selectedId, { filters, limit: messagePageSize, before: messageCursor });
+      setMessages((current) => [...page.messages, ...current]);
+      setMessageCursor(page.nextCursor);
+      setHasOlderMessages(page.hasMore);
+      setMessageTotal(page.total);
+    } finally {
+      setLoadingMessages(false);
+    }
+  }
 
   async function runImport(kind: "jsonl" | "html"): Promise<void> {
     const result = kind === "jsonl" ? await window.teamsArchive.importJsonlDirectory() : await window.teamsArchive.importHtmlDirectory();
@@ -106,6 +147,10 @@ export default function App(): ReactElement {
     await window.teamsArchive.resetArchive();
     setSelectedId(null);
     setMessages([]);
+    setSenders([]);
+    setMessageCursor(null);
+    setHasOlderMessages(false);
+    setMessageTotal(0);
     setQuery("");
     setSearchResults([]);
     setFilters({});
@@ -222,7 +267,15 @@ export default function App(): ReactElement {
               <label className="check"><input type="checkbox" onChange={(event) => setFilters({ ...filters, showDeleted: event.target.checked || undefined })} /> Deleted</label>
             </section>
 
-            <MessageTimeline messages={messages} onOpenExternal={(url) => window.teamsArchive.openExternal(url)} />
+            <MessageTimeline
+              messages={messages}
+              hasOlderMessages={hasOlderMessages}
+              loadingMessages={loadingMessages}
+              loadedCount={loadedMessageCount}
+              totalCount={messageTotal}
+              onLoadOlder={loadOlderMessages}
+              onOpenExternal={(url) => window.teamsArchive.openExternal(url)}
+            />
 
             <footer className="composer-readonly">
               <span>Archive is read-only</span>
@@ -369,11 +422,28 @@ function EmptyState(props: { onExtract: () => void; onJsonl: () => void; onHtml:
   );
 }
 
-function MessageTimeline({ messages, onOpenExternal }: { messages: ArchiveMessage[]; onOpenExternal(url: string): void }): ReactElement {
+function MessageTimeline(props: {
+  messages: ArchiveMessage[];
+  hasOlderMessages: boolean;
+  loadingMessages: boolean;
+  loadedCount: number;
+  totalCount: number;
+  onLoadOlder(): void;
+  onOpenExternal(url: string): void;
+}): ReactElement {
   let lastDay = "";
   return (
     <section className="timeline">
-      {messages.map((message) => {
+      <div className="timeline-pager">
+        {props.hasOlderMessages ? (
+          <button onClick={props.onLoadOlder} disabled={props.loadingMessages}>
+            {props.loadingMessages ? "Loading..." : `Load older messages (${props.loadedCount} of ${props.totalCount})`}
+          </button>
+        ) : (
+          <span>{props.totalCount === 0 ? "No messages match these filters" : `Showing ${props.loadedCount} of ${props.totalCount} messages`}</span>
+        )}
+      </div>
+      {props.messages.map((message) => {
         const day = formatDay(message.createdAt);
         const showDay = day !== lastDay;
         lastDay = day;
@@ -397,7 +467,7 @@ function MessageTimeline({ messages, onOpenExternal }: { messages: ArchiveMessag
                 {message.attachments.length > 0 && (
                   <div className="attachments">
                     {message.attachments.map((attachment) => (
-                      <button key={attachment.id} onClick={() => attachment.url && onOpenExternal(attachment.url)}>
+                      <button key={attachment.id} onClick={() => attachment.url && props.onOpenExternal(attachment.url)}>
                         <Paperclip size={15} />
                         {attachment.name}
                         {attachment.url && <Link size={13} />}

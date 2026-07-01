@@ -1,9 +1,11 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { ExtractionOptions, ExtractionProgress, MessageFilters, TeamsArchiveApi } from "../shared/types";
+import type { ExtractionOptions, ExtractionProgress, MessageFilters, MessagePageRequest, TeamsArchiveApi } from "../shared/types";
 
 const api: TeamsArchiveApi = {
   getSnapshot: () => ipcRenderer.invoke("archive:getSnapshot"),
   getMessages: (conversationId: string, filters?: MessageFilters) => ipcRenderer.invoke("archive:getMessages", conversationId, filters),
+  getMessagePage: (conversationId: string, request?: MessagePageRequest) => ipcRenderer.invoke("archive:getMessagePage", conversationId, request),
+  getConversationSenders: (conversationId: string) => ipcRenderer.invoke("archive:getConversationSenders", conversationId),
   search: (query: string) => ipcRenderer.invoke("archive:search", query),
   startExtraction: (options: ExtractionOptions) => ipcRenderer.invoke("extraction:start", options),
   importJsonlDirectory: () => ipcRenderer.invoke("archive:importJsonlDirectory"),

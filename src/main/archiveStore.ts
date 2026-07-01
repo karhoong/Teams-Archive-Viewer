@@ -8,6 +8,8 @@ import type {
   AttachmentRecord,
   ConversationSummary,
   ImportResult,
+  MessagePage,
+  MessagePageRequest,
   MessageFilters,
   SearchResult
 } from "../shared/types";
@@ -24,9 +26,12 @@ interface GraphChat {
 interface GraphMemberEntry {
   chatId?: string;
   member?: {
+    id?: string;
     userId?: string;
     displayName?: string;
     email?: string;
+    mail?: string;
+    userPrincipalName?: string;
   };
 }
 
@@ -77,6 +82,7 @@ export class ArchiveStore {
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("foreign_keys = ON");
     this.migrate();
+    this.backfillParticipantsFromMessages();
   }
 
   close(): void {
@@ -173,15 +179,28 @@ export class ArchiveStore {
   }
 
   getMessages(conversationId: string, filters: MessageFilters = {}): ArchiveMessage[] {
-    const clauses = ["m.conversation_id = @conversationId"];
-    const params: Record<string, unknown> = { conversationId };
-    if (filters.sender) { clauses.push("m.sender_name = @sender"); params.sender = filters.sender; }
-    if (filters.dateFrom) { clauses.push("m.created_at >= @dateFrom"); params.dateFrom = filters.dateFrom; }
-    if (filters.dateTo) { clauses.push("m.created_at <= @dateTo"); params.dateTo = filters.dateTo; }
-    if (filters.hasAttachments) clauses.push("m.has_attachments = 1");
-    if (filters.showDeleted) clauses.push("m.deleted_at IS NOT NULL");
-    if (filters.showEdited) clauses.push("m.edited_at IS NOT NULL");
-    if (filters.query) { clauses.push("m.body_text LIKE @query"); params.query = `%${filters.query}%`; }
+    return this.queryMessages(conversationId, filters, "ASC");
+  }
+
+  getMessagePage(conversationId: string, request: MessagePageRequest = {}): MessagePage {
+    const filters = request.filters ?? {};
+    const limit = Math.min(Math.max(request.limit ?? 80, 1), 200);
+    const filterClauses = this.messageFilterClauses(filters);
+    const clauses = ["m.conversation_id = @conversationId", ...filterClauses.clauses];
+    const params: Record<string, unknown> = { ...filterClauses.params, conversationId };
+
+    if (request.before) {
+      const cursor = this.decodeMessageCursor(request.before);
+      clauses.push("(COALESCE(m.created_at, '') < @cursorCreatedAt OR (COALESCE(m.created_at, '') = @cursorCreatedAt AND m.id < @cursorId))");
+      params.cursorCreatedAt = cursor.createdAt;
+      params.cursorId = cursor.id;
+    }
+
+    const totalRow = this.db.prepare(`
+      SELECT COUNT(*) AS count
+      FROM messages m
+      WHERE ${["m.conversation_id = @conversationId", ...filterClauses.clauses].join(" AND ")}
+    `).get({ ...filterClauses.params, conversationId }) as { count: number };
 
     const rows = this.db.prepare(`
       SELECT
@@ -199,9 +218,62 @@ export class ArchiveStore {
         m.has_attachments AS hasAttachments
       FROM messages m
       WHERE ${clauses.join(" AND ")}
-      ORDER BY COALESCE(m.created_at, '') ASC, m.id ASC
+      ORDER BY COALESCE(m.created_at, '') DESC, m.id DESC
+      LIMIT @limit
+    `).all({ ...params, limit: limit + 1 }) as Array<Omit<ArchiveMessage, "attachments" | "hasAttachments"> & { hasAttachments: 0 | 1 }>;
+
+    const hasMore = rows.length > limit;
+    const pageRows = rows.slice(0, limit).reverse();
+    const messages = this.attachMessageRecords(conversationId, pageRows);
+    const first = messages[0];
+
+    return {
+      messages,
+      hasMore,
+      nextCursor: hasMore && first ? this.encodeMessageCursor(first.createdAt, first.id) : null,
+      total: totalRow.count
+    };
+  }
+
+  getConversationSenders(conversationId: string): string[] {
+    const rows = this.db.prepare(`
+      SELECT DISTINCT sender_name AS senderName
+      FROM messages
+      WHERE conversation_id = ? AND sender_name <> ''
+      ORDER BY sender_name COLLATE NOCASE ASC
+    `).all(conversationId) as Array<{ senderName: string }>;
+    return rows.map((row) => row.senderName);
+  }
+
+  private queryMessages(conversationId: string, filters: MessageFilters = {}, direction: "ASC" | "DESC"): ArchiveMessage[] {
+    const clauses = ["m.conversation_id = @conversationId"];
+    const filterClauses = this.messageFilterClauses(filters);
+    clauses.push(...filterClauses.clauses);
+    const params: Record<string, unknown> = { ...filterClauses.params, conversationId };
+
+    const rows = this.db.prepare(`
+      SELECT
+        m.id,
+        m.conversation_id AS conversationId,
+        m.sender_id AS senderId,
+        m.sender_name AS senderName,
+        m.created_at AS createdAt,
+        m.edited_at AS editedAt,
+        m.deleted_at AS deletedAt,
+        m.message_type AS messageType,
+        m.importance,
+        m.body_html AS bodyHtml,
+        m.body_text AS bodyText,
+        m.has_attachments AS hasAttachments
+      FROM messages m
+      WHERE ${clauses.join(" AND ")}
+      ORDER BY COALESCE(m.created_at, '') ${direction}, m.id ${direction}
     `).all(params) as Array<Omit<ArchiveMessage, "attachments" | "hasAttachments"> & { hasAttachments: 0 | 1 }>;
 
+    return this.attachMessageRecords(conversationId, rows);
+  }
+
+  private attachMessageRecords(conversationId: string, rows: Array<Omit<ArchiveMessage, "attachments" | "hasAttachments"> & { hasAttachments: 0 | 1 }>): ArchiveMessage[] {
     const attachments = this.db.prepare(`
       SELECT id, message_id AS messageId, name, url, content_type AS contentType, local_path AS localPath
       FROM attachments
@@ -214,6 +286,19 @@ export class ArchiveStore {
       hasAttachments: row.hasAttachments === 1,
       attachments: attachments.all(conversationId, row.id) as AttachmentRecord[]
     }));
+  }
+
+  private messageFilterClauses(filters: MessageFilters): { clauses: string[]; params: Record<string, unknown> } {
+    const clauses: string[] = [];
+    const params: Record<string, unknown> = {};
+    if (filters.sender) { clauses.push("m.sender_name = @sender"); params.sender = filters.sender; }
+    if (filters.dateFrom) { clauses.push("m.created_at >= @dateFrom"); params.dateFrom = filters.dateFrom; }
+    if (filters.dateTo) { clauses.push("m.created_at <= @dateTo"); params.dateTo = filters.dateTo; }
+    if (filters.hasAttachments) clauses.push("m.has_attachments = 1");
+    if (filters.showDeleted) clauses.push("m.deleted_at IS NOT NULL");
+    if (filters.showEdited) clauses.push("m.edited_at IS NOT NULL");
+    if (filters.query) { clauses.push("m.body_text LIKE @query"); params.query = `%${filters.query}%`; }
+    return { clauses, params };
   }
 
   search(query: string): SearchResult[] {
@@ -257,6 +342,7 @@ export class ArchiveStore {
         this.upsertMessageFromGraph(envelope.chatId, envelope.message);
       }
       this.refreshConversationDates();
+      this.backfillParticipantsFromMessages();
       this.rebuildFts();
     })();
 
@@ -275,6 +361,7 @@ export class ArchiveStore {
         }
       }
       this.refreshConversationDates();
+      this.backfillParticipantsFromMessages();
       this.rebuildFts();
     })();
     return { conversations: files.length, messages: this.getStats().messages, attachments: this.getStats().attachments, errors };
@@ -328,6 +415,7 @@ export class ArchiveStore {
       ]);
       for (const message of messages) this.upsertMessageFromGraph(chat.id, message);
       this.refreshConversationDates();
+      this.backfillParticipantsFromMessages();
       this.rebuildFts();
     })();
     return { conversations: 1, messages: messages.length, attachments: 1, errors: [] };
@@ -361,8 +449,11 @@ export class ArchiveStore {
     });
 
     for (const member of members) {
+      const displayName = safeText(member.displayName, member.email ?? member.mail ?? member.userPrincipalName ?? "Unknown");
+      const email = member.email ?? member.mail ?? member.userPrincipalName ?? null;
+      const userId = member.userId ?? member.id ?? email;
       this.db.prepare("INSERT OR IGNORE INTO participants (conversation_id, user_id, display_name, email) VALUES (?, ?, ?, ?)")
-        .run(chat.id, member.userId ?? null, safeText(member.displayName, "Unknown"), member.email ?? null);
+        .run(chat.id, userId ?? null, displayName, email);
     }
   }
 
@@ -438,6 +529,22 @@ export class ArchiveStore {
     this.db.exec("UPDATE conversations SET last_message_at = (SELECT MAX(created_at) FROM messages WHERE messages.conversation_id = conversations.id)");
   }
 
+  private backfillParticipantsFromMessages(): void {
+    this.db.exec(`
+      INSERT OR IGNORE INTO participants (conversation_id, user_id, display_name, email)
+      SELECT DISTINCT m.conversation_id, COALESCE(m.sender_id, m.sender_name), m.sender_name, NULL
+      FROM messages m
+      WHERE m.sender_name IS NOT NULL
+        AND m.sender_name <> ''
+        AND NOT EXISTS (
+          SELECT 1
+          FROM participants p
+          WHERE p.conversation_id = m.conversation_id
+            AND p.display_name = m.sender_name
+        )
+    `);
+  }
+
   private rebuildFts(): void {
     this.db.exec("DELETE FROM message_fts");
     this.db.exec(`
@@ -452,5 +559,19 @@ export class ArchiveStore {
   private normalizeChatType(chatType: string | null | undefined): string {
     if (chatType === "oneOnOne" || chatType === "group" || chatType === "meeting") return chatType;
     return "unknown";
+  }
+
+  private encodeMessageCursor(createdAt: string | null, id: string): string {
+    return Buffer.from(JSON.stringify({ createdAt: createdAt ?? "", id }), "utf8").toString("base64url");
+  }
+
+  private decodeMessageCursor(value: string): { createdAt: string; id: string } {
+    try {
+      const parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8")) as { createdAt?: unknown; id?: unknown };
+      if (typeof parsed.id === "string") return { createdAt: typeof parsed.createdAt === "string" ? parsed.createdAt : "", id: parsed.id };
+    } catch {
+      // Fall through to an empty cursor so a malformed renderer request cannot crash the main process.
+    }
+    return { createdAt: "", id: "" };
   }
 }

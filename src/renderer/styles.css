@@ -336,6 +336,27 @@ mark { background: #fff0a8; border-radius: 3px; }
   overscroll-behavior: contain;
 }
 
+.timeline-pager {
+  display: flex;
+  justify-content: center;
+  margin: 0 0 12px;
+}
+.timeline-pager button, .timeline-pager span {
+  border: 1px solid #d9d8e6;
+  background: #fff;
+  color: #5b5870;
+  border-radius: 999px;
+  min-height: 30px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+}
+.timeline-pager button:hover { background: #f4f3fb; }
+.timeline-pager button:disabled { cursor: default; opacity: .65; }
+
 .date-separator {
   display: flex;
   justify-content: center;

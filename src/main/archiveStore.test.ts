@@ -59,6 +59,67 @@ describe("ArchiveStore", () => {
     const result = store.importJsonlDirectory(backup);
     expect(result.messages).toBe(1);
     expect(store.listConversations()[0].title).toBe("Ops");
+    expect(store.listConversations()[0].participantCount).toBe(1);
     expect(store.getMessages("c1")[0].bodyText).toBe("Hello archive");
+  });
+
+  it("backfills participant counts from message senders when members are missing", () => {
+    const backup = path.join(dir, "sender-only");
+    fs.mkdirSync(backup);
+    fs.writeFileSync(path.join(backup, "chats.jsonl"), `${JSON.stringify({ id: "c2", topic: "No Members", chatType: "group" })}\n`);
+    fs.writeFileSync(path.join(backup, "chat_messages.jsonl"), `${JSON.stringify({
+      chatId: "c2",
+      message: {
+        id: "m1",
+        createdDateTime: "2026-01-01T00:00:00Z",
+        body: { content: "<p>Hello</p>" },
+        from: { user: { id: "u1", displayName: "Ava" } },
+        attachments: []
+      }
+    })}\n${JSON.stringify({
+      chatId: "c2",
+      message: {
+        id: "m2",
+        createdDateTime: "2026-01-01T00:01:00Z",
+        body: { content: "<p>Again</p>" },
+        from: { user: { id: "u1", displayName: "Ava" } },
+        attachments: []
+      }
+    })}\n`);
+
+    store.importJsonlDirectory(backup);
+
+    expect(store.listConversations()[0].participantCount).toBe(1);
+    expect(store.getConversationSenders("c2")).toEqual(["Ava"]);
+  });
+
+  it("returns message pages instead of loading a whole conversation", () => {
+    const backup = path.join(dir, "paged");
+    fs.mkdirSync(backup);
+    fs.writeFileSync(path.join(backup, "chats.jsonl"), `${JSON.stringify({ id: "c3", topic: "Big Group", chatType: "group" })}\n`);
+    const messages = Array.from({ length: 105 }, (_item, index) => JSON.stringify({
+      chatId: "c3",
+      message: {
+        id: `m${String(index).padStart(3, "0")}`,
+        createdDateTime: new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString(),
+        body: { content: `<p>Message ${index}</p>` },
+        from: { user: { id: `u${index % 3}`, displayName: `Sender ${index % 3}` } },
+        attachments: []
+      }
+    })).join("\n");
+    fs.writeFileSync(path.join(backup, "chat_messages.jsonl"), `${messages}\n`);
+
+    store.importJsonlDirectory(backup);
+    const firstPage = store.getMessagePage("c3", { limit: 50 });
+    const secondPage = store.getMessagePage("c3", { limit: 50, before: firstPage.nextCursor });
+
+    expect(firstPage.messages).toHaveLength(50);
+    expect(firstPage.total).toBe(105);
+    expect(firstPage.hasMore).toBe(true);
+    expect(firstPage.messages[0].bodyText).toBe("Message 55");
+    expect(firstPage.messages.at(-1)?.bodyText).toBe("Message 104");
+    expect(secondPage.messages).toHaveLength(50);
+    expect(secondPage.messages[0].bodyText).toBe("Message 5");
+    expect(secondPage.messages.at(-1)?.bodyText).toBe("Message 54");
   });
 });

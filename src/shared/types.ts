@@ -63,6 +63,19 @@ export interface MessageFilters {
   showEdited?: boolean;
 }
 
+export interface MessagePageRequest {
+  filters?: MessageFilters;
+  limit?: number;
+  before?: string | null;
+}
+
+export interface MessagePage {
+  messages: ArchiveMessage[];
+  hasMore: boolean;
+  nextCursor: string | null;
+  total: number;
+}
+
 export interface DeviceCodeInfo {
   message: string;
   userCode: string;
@@ -102,6 +115,8 @@ export interface AppSnapshot {
 export interface TeamsArchiveApi {
   getSnapshot(): Promise<AppSnapshot>;
   getMessages(conversationId: string, filters?: MessageFilters): Promise<ArchiveMessage[]>;
+  getMessagePage(conversationId: string, request?: MessagePageRequest): Promise<MessagePage>;
+  getConversationSenders(conversationId: string): Promise<string[]>;
   search(query: string): Promise<SearchResult[]>;
   startExtraction(options: ExtractionOptions): Promise<ImportResult>;
   importJsonlDirectory(): Promise<ImportResult | null>;

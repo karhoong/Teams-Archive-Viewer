@@ -134,6 +134,8 @@ function registerIpc(): void {
   }));
 
   ipcMain.handle("archive:getMessages", (_event, conversationId: string, filters = {}) => store.getMessages(conversationId, filters));
+  ipcMain.handle("archive:getMessagePage", (_event, conversationId: string, request = {}) => store.getMessagePage(conversationId, request));
+  ipcMain.handle("archive:getConversationSenders", (_event, conversationId: string) => store.getConversationSenders(conversationId));
   ipcMain.handle("archive:search", (_event, query: string) => store.search(query));
   ipcMain.handle("archive:seedDemoData", () => store.seedDemoData());
   ipcMain.handle("archive:reset", () => store.resetArchive());
