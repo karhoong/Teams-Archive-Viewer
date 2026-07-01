@@ -13,7 +13,7 @@ import type {
   MessageFilters,
   SearchResult
 } from "../shared/types";
-import { safeText, stripHtml } from "../shared/text";
+import { decodeHtmlEntities, safeText, stripHtml } from "../shared/text";
 
 interface GraphChat {
   id: string;
@@ -102,6 +102,7 @@ export class ArchiveStore {
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("foreign_keys = ON");
     this.migrate();
+    this.normalizeStoredMessageText();
     this.backfillParticipantsFromMessages();
   }
 
@@ -188,6 +189,28 @@ export class ArchiveStore {
     if (!columns.some((entry) => entry.name === column)) {
       this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
     }
+  }
+
+  private normalizeStoredMessageText(): void {
+    const rows = this.db.prepare(`
+      SELECT id, conversation_id AS conversationId, body_text AS bodyText
+      FROM messages
+      WHERE body_text LIKE '%&%'
+    `).all() as Array<{ id: string; conversationId: string; bodyText: string }>;
+    if (rows.length === 0) return;
+
+    const update = this.db.prepare("UPDATE messages SET body_text = ? WHERE id = ? AND conversation_id = ?");
+    let changed = 0;
+    this.db.transaction(() => {
+      for (const row of rows) {
+        const decoded = decodeHtmlEntities(row.bodyText).replace(/\s+/g, " ").trim();
+        if (decoded === row.bodyText) continue;
+        update.run(decoded, row.id, row.conversationId);
+        changed += 1;
+      }
+    })();
+
+    if (changed > 0) this.rebuildFts();
   }
 
   getStats(): ArchiveStats {
