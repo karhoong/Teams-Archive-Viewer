@@ -744,6 +744,59 @@ mark.find-hit { padding: 0 2px; }
   background: #f9f9ff;
   border-color: #cccef2;
 }
+.message-content table {
+  display: block;
+  max-width: 100%;
+  margin: 8px 0;
+  overflow-x: auto;
+  border: 1px solid #d8d7e6;
+  border-radius: 7px;
+  border-spacing: 0;
+  background: #fff;
+}
+.message-content thead,
+.message-content tbody,
+.message-content tfoot {
+  display: table;
+  min-width: 100%;
+  border-collapse: collapse;
+}
+.message-content tr {
+  break-inside: avoid;
+}
+.message-content th,
+.message-content td {
+  min-width: 96px;
+  padding: 7px 9px;
+  border: 1px solid #d8d7e6;
+  color: #252231;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.message-content th {
+  background: #f4f3fb;
+  font-weight: 800;
+}
+.message-content tr:nth-child(even) td {
+  background: #faf9fd;
+}
+.message-content caption {
+  margin-bottom: 6px;
+  color: #6f6a7e;
+  font-size: 12px;
+  font-weight: 750;
+  text-align: left;
+}
+.message.own .message-content table {
+  border-color: #cccef2;
+}
+.message.own .message-content th {
+  background: #f7f7ff;
+}
+.message.own .message-content td {
+  border-color: #cccef2;
+}
 .message-content .teams-quote-card {
   display: block;
   max-width: 340px;
