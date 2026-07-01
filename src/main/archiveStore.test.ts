@@ -89,7 +89,7 @@ describe("ArchiveStore", () => {
       message: {
         id: "m1",
         createdDateTime: "2026-01-01T00:00:00Z",
-        body: { content: `<p>Saved image</p><img src="${teamsImageUrl}">` },
+        body: { content: `<p>Saved image</p><img crossorigin="use-credentials" src="${teamsImageUrl}">` },
         from: { user: { id: "u1", displayName: "Ava" } },
         attachments: [{ id: "f1", name: "image.jpg", contentType: "image/jpeg", contentUrl: teamsImageUrl }]
       }
@@ -101,6 +101,7 @@ describe("ArchiveStore", () => {
     expect(result.errors).toEqual([]);
     expect(message.bodyHtml).toContain("archive-file://local/");
     expect(message.bodyHtml).not.toContain(`src="${teamsImageUrl}"`);
+    expect(message.bodyHtml).not.toContain("crossorigin");
     expect(message.attachments[0].url).toMatch(/^archive-file:\/\/local\//);
     expect(message.attachments[0].localPath).toContain(path.join("web-backup-assets"));
     expect(fs.existsSync(message.attachments[0].localPath ?? "")).toBe(true);

@@ -540,6 +540,7 @@ function sanitizeMessageHtml(value: string): string {
   for (const image of Array.from(document.querySelectorAll("img"))) {
     const src = image.getAttribute("src") ?? "";
     if (!/^(data:|blob:|file:|archive-file:)/i.test(src)) image.remove();
+    else image.removeAttribute("crossorigin");
   }
   return document.body.firstElementChild?.innerHTML ?? "";
 }

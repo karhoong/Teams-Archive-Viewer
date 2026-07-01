@@ -1,6 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, shell } from "electron";
+import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { ArchiveStore } from "./archiveStore";
 import { GraphExtractor } from "./graphExtractor";
 import type { ExtractionOptions } from "../shared/types";
@@ -15,7 +15,7 @@ const APP_ID = "com.personal-lab.teams-archive-viewer";
 app.setName(APP_NAME);
 app.setAppUserModelId(APP_ID);
 protocol.registerSchemesAsPrivileged([
-  { scheme: "archive-file", privileges: { standard: true, secure: true, supportFetchAPI: true } }
+  { scheme: "archive-file", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }
 ]);
 
 function getAppIconPath(): string {
@@ -77,15 +77,42 @@ function installAppMenu(): void {
 
 function registerArchiveFileProtocol(): void {
   protocol.handle("archive-file", (request) => {
-    const url = new URL(request.url);
-    if (url.hostname !== "local") return new Response("Not found", { status: 404 });
+    try {
+      const url = new URL(request.url);
+      if (url.hostname !== "local") return new Response("Not found", { status: 404 });
 
-    const encoded = url.pathname.replace(/^\/+/, "");
-    const file = Buffer.from(encoded, "base64url").toString("utf8");
-    if (!store.isAllowedArchiveFile(file)) return new Response("Not found", { status: 404 });
+      const encoded = url.pathname.replace(/^\/+/, "");
+      const file = Buffer.from(encoded, "base64url").toString("utf8");
+      if (!store.isAllowedArchiveFile(file)) return new Response("Not found", { status: 404 });
 
-    return net.fetch(pathToFileURL(file).toString());
+      const data = fs.readFileSync(file);
+      return new Response(new Uint8Array(data), {
+        headers: {
+          "access-control-allow-credentials": "true",
+          "access-control-allow-origin": request.headers.get("origin") ?? "*",
+          "cache-control": "no-store",
+          "content-length": String(data.byteLength),
+          "content-type": mimeTypeForFile(file)
+        }
+      });
+    } catch {
+      return new Response("Not found", { status: 404 });
+    }
   });
+}
+
+function mimeTypeForFile(file: string): string {
+  switch (path.extname(file).toLowerCase()) {
+    case ".avif": return "image/avif";
+    case ".bmp": return "image/bmp";
+    case ".gif": return "image/gif";
+    case ".jpg":
+    case ".jpeg": return "image/jpeg";
+    case ".png": return "image/png";
+    case ".svg": return "image/svg+xml";
+    case ".webp": return "image/webp";
+    default: return "application/octet-stream";
+  }
 }
 
 function createWindow(): void {

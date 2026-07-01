@@ -536,6 +536,7 @@ export class ArchiveStore {
       const asset = assets.get(src);
       if (!asset) continue;
       image.attribs.src = asset.assetUrl;
+      delete image.attribs.crossorigin;
     }
     return document.children.map((child) => DomUtils.getOuterHTML(child)).join("");
   }
