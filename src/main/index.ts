@@ -1,14 +1,74 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell } from "electron";
 import path from "node:path";
 import { ArchiveStore } from "./archiveStore";
 import { GraphExtractor } from "./graphExtractor";
 import type { ExtractionOptions } from "../shared/types";
+import type { MenuItemConstructorOptions } from "electron";
 
 let mainWindow: BrowserWindow | null = null;
 let store: ArchiveStore;
 
+const APP_NAME = "Teams Archive Viewer";
+const APP_ID = "com.personal-lab.teams-archive-viewer";
+
+app.setName(APP_NAME);
+app.setAppUserModelId(APP_ID);
+
 function getAppIconPath(): string {
-  return path.join(app.getAppPath(), "resources", "app-icon.png");
+  return app.isPackaged
+    ? path.join(process.resourcesPath, "resources", "app-icon.png")
+    : path.join(app.getAppPath(), "resources", "app-icon.png");
+}
+
+function isTrustedRendererUrl(url: string): boolean {
+  if (url.startsWith("file://")) return true;
+  return Boolean(process.env.ELECTRON_RENDERER_URL && url.startsWith(process.env.ELECTRON_RENDERER_URL));
+}
+
+function openExternalUrl(url: string): void {
+  if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+}
+
+function installAppMenu(): void {
+  const viewSubmenu: MenuItemConstructorOptions[] = [
+    { role: "reload", visible: !app.isPackaged },
+    { role: "forceReload", visible: !app.isPackaged },
+    { role: "toggleDevTools", visible: !app.isPackaged },
+    { type: "separator", visible: !app.isPackaged },
+    { role: "resetZoom" },
+    { role: "zoomIn" },
+    { role: "zoomOut" },
+    { type: "separator" },
+    { role: "togglefullscreen" }
+  ];
+
+  const template: MenuItemConstructorOptions[] = process.platform === "darwin"
+    ? [
+        {
+          label: APP_NAME,
+          submenu: [
+            { role: "about" },
+            { type: "separator" },
+            { role: "services" },
+            { type: "separator" },
+            { role: "hide" },
+            { role: "hideOthers" },
+            { role: "unhide" },
+            { type: "separator" },
+            { role: "quit" }
+          ]
+        },
+        { label: "Edit", submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
+        { label: "View", submenu: viewSubmenu },
+        { label: "Window", submenu: [{ role: "minimize" }, { role: "zoom" }, { type: "separator" }, { role: "front" }] }
+      ]
+    : [
+        { label: "File", submenu: [{ role: "quit" }] },
+        { label: "Edit", submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
+        { label: "View", submenu: viewSubmenu }
+      ];
+
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 function createWindow(): void {
@@ -21,13 +81,15 @@ function createWindow(): void {
     minWidth: 980,
     minHeight: 640,
     backgroundColor: "#f5f5f7",
-    title: "Teams Archive Viewer",
+    title: APP_NAME,
     icon: appIconPath,
     webPreferences: {
-      preload: path.join(__dirname, "../preload/index.mjs"),
+      preload: path.join(__dirname, "../preload/index.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false
     }
   });
 
@@ -41,9 +103,22 @@ function createWindow(): void {
     mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
   }
 
-  mainWindow.webContents.on("console-message", (details) => {
-    console.log(`[renderer:${details.level}] ${details.message} (${details.sourceId}:${details.lineNumber})`);
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    openExternalUrl(url);
+    return { action: "deny" };
   });
+
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    if (isTrustedRendererUrl(url)) return;
+    event.preventDefault();
+    openExternalUrl(url);
+  });
+
+  if (!app.isPackaged) {
+    mainWindow.webContents.on("console-message", (details) => {
+      console.log(`[renderer:${details.level}] ${details.message} (${details.sourceId}:${details.lineNumber})`);
+    });
+  }
   mainWindow.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL) => {
     console.error(`[renderer:load-failed] ${errorCode} ${errorDescription} ${validatedURL}`);
   });
@@ -92,6 +167,12 @@ function registerIpc(): void {
 }
 
 app.whenReady().then(() => {
+  installAppMenu();
+  app.setAboutPanelOptions({
+    applicationName: APP_NAME,
+    applicationVersion: app.getVersion(),
+    iconPath: getAppIconPath()
+  });
   store = new ArchiveStore(app.getPath("userData"));
   registerIpc();
   createWindow();

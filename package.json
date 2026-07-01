@@ -1,40 +1,79 @@
 {
   "name": "microsoft-teams-viewer",
+  "productName": "Teams Archive Viewer",
   "version": "1.0.0",
   "description": "Read-only Microsoft Teams archive viewer desktop app.",
   "main": "out/main/index.js",
   "scripts": {
     "dev": "npm run rebuild:native && electron-vite dev",
     "build": "tsc --noEmit && electron-vite build",
-    "rebuild:native": "electron-rebuild -f -w better-sqlite3",
+    "rebuild:native": "electron-builder install-app-deps",
     "rebuild:node": "npm rebuild better-sqlite3",
+    "postinstall": "electron-builder install-app-deps",
     "test": "npm run rebuild:node && vitest run",
-    "preview": "electron-vite preview"
+    "preview": "electron-vite preview",
+    "dist": "npm run build && electron-builder",
+    "dist:dir": "npm run build && electron-builder --dir",
+    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:win": "npm run build && electron-builder --win",
+    "dist:linux": "npm run build && electron-builder --linux"
   },
   "keywords": [],
-  "author": "",
+  "author": "Personal Lab",
   "license": "MIT",
   "type": "module",
+  "build": {
+    "appId": "com.personal-lab.teams-archive-viewer",
+    "productName": "Teams Archive Viewer",
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/better-sqlite3/**"
+    ],
+    "files": [
+      "out/**",
+      "package.json",
+      "node_modules/**"
+    ],
+    "extraResources": [
+      {
+        "from": "resources",
+        "to": "resources"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "resources/app-icon.icns"
+    },
+    "win": {
+      "icon": "resources/app-icon.ico",
+      "target": "nsis"
+    },
+    "linux": {
+      "category": "Utility",
+      "icon": "resources/app-icon.png",
+      "target": "AppImage"
+    }
+  },
   "dependencies": {
+    "better-sqlite3": "^12.11.1",
+    "dompurify": "^3.4.11",
+    "htmlparser2": "^12.0.0",
+    "lucide-react": "^1.22.0",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^26.0.1",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.2.0",
-    "better-sqlite3": "^12.11.1",
-    "dompurify": "^3.4.11",
     "electron": "^42.5.1",
+    "electron-builder": "^26.15.3",
     "electron-vite": "^5.0.0",
-    "htmlparser2": "^12.0.0",
     "jsdom": "^29.1.1",
-    "lucide-react": "^1.22.0",
-    "react": "^19.2.7",
-    "react-dom": "^19.2.7",
     "typescript": "^6.0.3",
     "vite": "^7.3.6",
     "vitest": "^4.1.9"
-  },
-  "devDependencies": {
-    "@electron/rebuild": "^4.0.6",
-    "@types/better-sqlite3": "^7.6.13"
   }
 }
