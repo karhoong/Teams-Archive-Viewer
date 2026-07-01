@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "npm run rebuild:native && electron-vite dev",
     "build": "tsc --noEmit && electron-vite build",
-    "rebuild:native": "electron-builder install-app-deps",
+    "rebuild:native": "electron-rebuild -f -w better-sqlite3",
     "rebuild:node": "npm rebuild better-sqlite3",
     "postinstall": "electron-builder install-app-deps",
     "test": "node scripts/test-and-restore-native.mjs",
