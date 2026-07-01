@@ -182,7 +182,7 @@ describe("ArchiveStore", () => {
         createdDateTime: "2026-01-01T00:00:00Z",
         body: { content: `<p>Saved image</p><img crossorigin="use-credentials" src="${teamsImageUrl}">` },
         from: { user: { id: "u1", displayName: "Ava" } },
-        attachments: [{ id: "f1", name: "image.jpg", contentType: "image/jpeg", contentUrl: teamsImageUrl }]
+        attachments: [{ id: "different-image-id", name: "image.jpg", contentType: "image/jpeg" }]
       }
     })}\n${JSON.stringify({
       chatId: "web-chat",
@@ -191,7 +191,7 @@ describe("ArchiveStore", () => {
         createdDateTime: "2026-01-01T00:01:00Z",
         body: { content: "<p>Queued file</p>" },
         from: { user: { id: "u1", displayName: "Ava" } },
-        attachments: [{ id: "pdf1", name: "Feedback.pdf", contentType: "application/pdf", contentUrl: queuedPdfUrl }]
+        attachments: [{ id: "different-pdf-id", name: "Feedback.pdf", contentType: "application/pdf" }]
       }
     })}\n`);
 

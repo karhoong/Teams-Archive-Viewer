@@ -83,6 +83,7 @@ interface GraphMessage {
 interface WebBackupFileRecord {
   fileId: string;
   status?: string;
+  messageId?: string;
   name: string;
   kind?: string;
   contentType: string | null;
@@ -93,6 +94,7 @@ interface WebBackupFileRecord {
 
 interface LocalAssetRecord {
   name: string;
+  messageId?: string;
   kind?: string;
   contentType: string | null;
   contentUrl: string;
@@ -779,6 +781,7 @@ export class ArchiveStore {
     if (files.length === 0) return assets;
 
     const assetRoot = path.join(this.backupRoot, "web-backup-assets", new Date().toISOString().replace(/[:.]/g, "-"));
+    const uniqueNameKeys = this.uniqueAttachmentNameKeys(files);
     fs.mkdirSync(assetRoot, { recursive: true });
 
     for (const file of files) {
@@ -792,6 +795,7 @@ export class ArchiveStore {
         fs.copyFileSync(source, destination);
         const asset: LocalAssetRecord = {
           name: file.name,
+          messageId: file.messageId,
           kind: file.kind,
           contentType: file.contentType,
           contentUrl: file.contentUrl,
@@ -800,6 +804,7 @@ export class ArchiveStore {
         };
         assets.set(file.fileId, asset);
         assets.set(file.contentUrl, asset);
+        this.setAttachmentNameLookup(assets, file.messageId, file.name, asset, uniqueNameKeys);
       } catch (error) {
         errors.push(`${file.localPath}: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -810,11 +815,30 @@ export class ArchiveStore {
 
   private webBackupFileMap(files: WebBackupFileRecord[]): Map<string, WebBackupFileRecord> {
     const records = new Map<string, WebBackupFileRecord>();
+    const uniqueNameKeys = this.uniqueAttachmentNameKeys(files);
     for (const file of files) {
       if (file.fileId) records.set(file.fileId, file);
       if (file.contentUrl) records.set(file.contentUrl, file);
+      this.setAttachmentNameLookup(records, file.messageId, file.name, file, uniqueNameKeys);
     }
     return records;
+  }
+
+  private setAttachmentNameLookup<T extends { name: string }>(records: Map<string, T>, messageId: string | null | undefined, name: string | null | undefined, value: T, uniqueNameKeys: Set<string>): void {
+    const messageNameKey = this.messageAttachmentNameKey(messageId, name);
+    if (messageNameKey) records.set(messageNameKey, value);
+
+    const nameKey = this.attachmentNameKey(name);
+    if (nameKey && uniqueNameKeys.has(nameKey)) records.set(nameKey, value);
+  }
+
+  private uniqueAttachmentNameKeys(files: WebBackupFileRecord[]): Set<string> {
+    const counts = new Map<string, number>();
+    for (const file of files) {
+      const nameKey = this.attachmentNameKey(file.name);
+      if (nameKey) counts.set(nameKey, (counts.get(nameKey) ?? 0) + 1);
+    }
+    return new Set(Array.from(counts.entries()).filter(([, count]) => count === 1).map(([key]) => key));
   }
 
   private resolveWebBackupSourceFile(directory: string, file: WebBackupFileRecord): string | null {
@@ -830,13 +854,13 @@ export class ArchiveStore {
   private withLocalWebBackupAssets(message: GraphMessage, assets: Map<string, LocalAssetRecord>, fileRecords: Map<string, WebBackupFileRecord> = new Map()): GraphMessage {
     if (assets.size === 0 && fileRecords.size === 0) return message;
     const rewrittenAttachments = (message.attachments ?? []).map((attachment) => {
-      const asset = assets.get(attachment.id ?? "") ?? assets.get(attachment.contentUrl ?? "");
+      const asset = this.lookupAttachmentRecord(assets, message, attachment);
       if (asset) {
         return { ...attachment, localPath: asset.localPath, contentUrl: asset.assetUrl, contentType: attachment.contentType ?? asset.contentType ?? undefined, name: attachment.name ?? asset.name, status: "downloaded" };
       }
-      const webFile = fileRecords.get(attachment.id ?? "") ?? fileRecords.get(attachment.contentUrl ?? "");
+      const webFile = this.lookupAttachmentRecord(fileRecords, message, attachment);
       return webFile
-        ? { ...attachment, contentType: attachment.contentType ?? webFile.contentType ?? undefined, name: attachment.name ?? webFile.name, status: webFile.status ?? "unavailable" }
+        ? { ...attachment, contentUrl: attachment.contentUrl ?? webFile.contentUrl, contentType: attachment.contentType ?? webFile.contentType ?? undefined, name: attachment.name ?? webFile.name, status: webFile.status ?? "unavailable" }
         : attachment;
     });
 
@@ -846,6 +870,32 @@ export class ArchiveStore {
       body: { ...message.body, content: rewrittenBody },
       attachments: rewrittenAttachments
     };
+  }
+
+  private lookupAttachmentRecord<T>(records: Map<string, T>, message: GraphMessage, attachment: NonNullable<GraphMessage["attachments"]>[number]): T | undefined {
+    const idMatch = attachment.id ? records.get(attachment.id) : undefined;
+    if (idMatch) return idMatch;
+    const urlMatch = attachment.contentUrl ? records.get(attachment.contentUrl) : undefined;
+    if (urlMatch) return urlMatch;
+    const messageNameKey = this.messageAttachmentNameKey(message.id, attachment.name);
+    const messageNameMatch = messageNameKey ? records.get(messageNameKey) : undefined;
+    if (messageNameMatch) return messageNameMatch;
+    const nameKey = this.attachmentNameKey(attachment.name);
+    return nameKey ? records.get(nameKey) : undefined;
+  }
+
+  private messageAttachmentNameKey(messageId: string | null | undefined, name: string | null | undefined): string | null {
+    const normalized = this.normalizeAttachmentName(name);
+    return messageId && normalized ? `message-name:${messageId}:${normalized}` : null;
+  }
+
+  private attachmentNameKey(name: string | null | undefined): string | null {
+    const normalized = this.normalizeAttachmentName(name);
+    return normalized ? `name:${normalized}` : null;
+  }
+
+  private normalizeAttachmentName(name: string | null | undefined): string {
+    return safeText(name).replace(/\s+/g, " ").toLowerCase();
   }
 
   private rewriteHtmlImageSources(html: string, assets: Map<string, LocalAssetRecord>): string {
