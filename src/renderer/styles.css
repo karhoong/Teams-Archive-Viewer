@@ -548,6 +548,7 @@ progress { width: 100%; margin-top: 8px; }
   flex: 0 0 auto;
 }
 .image-viewer-actions button {
+  height: 34px;
   min-height: 34px;
   border: 1px solid #d9d8e6;
   background: #fff;
@@ -558,12 +559,20 @@ progress { width: 100%; margin-top: 8px; }
   font-weight: 750;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  line-height: 1;
 }
 .image-viewer-actions .icon-button {
   width: 34px;
+  height: 34px;
   min-height: 34px;
   padding: 0;
+  flex: 0 0 34px;
+}
+.image-viewer-actions svg {
+  display: block;
+  flex: 0 0 auto;
 }
 .image-viewer-stage {
   min-height: 0;
