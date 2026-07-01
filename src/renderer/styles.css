@@ -489,6 +489,38 @@ mark.find-hit { padding: 0 2px; }
   color: #252231;
   overflow-wrap: anywhere;
 }
+.message-content p {
+  margin: 0 0 8px;
+}
+.message-content p:empty {
+  display: none;
+}
+.message-content p:last-child {
+  margin-bottom: 0;
+}
+.message-content pre {
+  margin: 8px 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  background: #f7f7fb;
+  border: 1px solid #d8d7e6;
+  border-radius: 7px;
+  color: #252231;
+}
+.message-content code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 13px;
+}
+.message-content pre code {
+  display: block;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+.message.own .message-content pre {
+  background: #f9f9ff;
+  border-color: #cccef2;
+}
 .message-content img {
   display: block;
   max-width: min(100%, 520px);

@@ -720,7 +720,7 @@ function MessageTimeline(props: {
                 <div
                   className="message-content"
                   onClick={handleMessageContentClick}
-                  dangerouslySetInnerHTML={{ __html: highlightMessageHtml(sanitizeMessageHtml(message.deletedAt ? "<i>Message deleted</i>" : message.bodyHtml || message.bodyText), props.findQuery) }}
+                  dangerouslySetInnerHTML={{ __html: highlightMessageHtml(sanitizeMessageHtml(messageContentHtml(message)), props.findQuery) }}
                 />
                 {message.attachments.length > 0 && (
                   <div className="attachments">
@@ -925,6 +925,21 @@ function sanitizeMessageHtml(value: string): string {
     else image.removeAttribute("crossorigin");
   }
   return document.body.firstElementChild?.innerHTML ?? "";
+}
+
+function messageContentHtml(message: ArchiveMessage): string {
+  if (message.deletedAt) return "<i>Message deleted</i>";
+  if (message.bodyHtml) return message.bodyHtml;
+  return escapeHtml(message.bodyText).replace(/\n/g, "<br>");
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function conversationTypeLabel(value: ConversationSummary["type"]): string {
