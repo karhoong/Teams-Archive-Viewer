@@ -1,18 +1,41 @@
 import { spawnSync } from "node:child_process";
 
-const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-
 class CommandError extends Error {
-  constructor(label, status) {
-    super(`${label} failed with exit code ${status}.`);
+  constructor(label, status, detail) {
+    super(
+      `${label} failed with exit code ${status}.${detail ? ` ${detail}` : ""}`,
+    );
     this.status = status;
   }
 }
 
+function npmInvocation(args) {
+  if (process.env.npm_execpath) {
+    return {
+      command: process.execPath,
+      args: [process.env.npm_execpath, ...args],
+      options: {},
+    };
+  }
+
+  return {
+    command: process.platform === "win32" ? "npm.cmd" : "npm",
+    args,
+    options: { shell: process.platform === "win32" },
+  };
+}
+
 function run(label, args) {
   console.log(`\n> ${label}`);
-  const result = spawnSync(npm, args, { stdio: "inherit" });
+  const invocation = npmInvocation(args);
+  const result = spawnSync(invocation.command, invocation.args, {
+    stdio: "inherit",
+    ...invocation.options,
+  });
   const status = result.status ?? 1;
+  if (result.error) {
+    throw new CommandError(label, status, result.error.message);
+  }
   if (status !== 0) {
     throw new CommandError(label, status);
   }
