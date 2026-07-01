@@ -521,6 +521,52 @@ mark.find-hit { padding: 0 2px; }
   background: #f9f9ff;
   border-color: #cccef2;
 }
+.message-content .teams-quote-card {
+  display: block;
+  max-width: 340px;
+  margin: 0 0 8px;
+  padding: 7px 10px 8px 11px;
+  background: #f7f7fb;
+  border: 1px solid #deddea;
+  border-left: 3px solid #6264a7;
+  border-radius: 7px;
+  color: #424054;
+}
+.message-content .teams-quote-header {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+.message-content .teams-quote-author {
+  min-width: 0;
+  overflow: hidden;
+  color: #252231;
+  font-size: 13px;
+  font-weight: 750;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.message-content .teams-quote-time {
+  flex: 0 0 auto;
+  color: #6f6a7e;
+  font-size: 12px;
+}
+.message-content .teams-quote-preview {
+  display: -webkit-box;
+  overflow: hidden;
+  color: #5f5b70;
+  font-size: 13px;
+  line-height: 1.34;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.message.own .message-content .teams-quote-card {
+  background: #f9f9ff;
+  border-color: #cccef2;
+  border-left-color: #6264a7;
+}
 .message-content img {
   display: block;
   max-width: min(100%, 520px);

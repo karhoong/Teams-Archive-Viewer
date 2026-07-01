@@ -924,7 +924,66 @@ function sanitizeMessageHtml(value: string): string {
     if (!/^(data:|blob:|file:|archive-file:)/i.test(src)) image.remove();
     else image.removeAttribute("crossorigin");
   }
+  normalizeTeamsQuotedReplies(document.body.firstElementChild, document);
   return document.body.firstElementChild?.innerHTML ?? "";
+}
+
+function normalizeTeamsQuotedReplies(root: Element | null, document: Document): void {
+  if (!root) return;
+  const quoteCards = Array.from(root.querySelectorAll('[data-tid="quoted-reply-card"]'));
+  for (const card of quoteCards) {
+    const wrapper = card.closest('[data-track-module-name="messageQuotedReply"], [data-track-action-scenario="messageQuotedReplyDeeplink"], [aria-label^="Begin quote"]') ?? card;
+    const label = wrapper.getAttribute("aria-label") ?? "";
+    const parsed = parseTeamsQuoteLabel(label);
+    const timeElement = card.querySelector('[data-tid="quoted-reply-timestamp"]');
+    const previewElement = card.querySelector('[data-tid="quoted-reply-preview-content"]');
+    const timestamp = cleanText(timeElement?.textContent) || parsed.timestamp;
+    const preview = cleanText(previewElement?.textContent) || parsed.preview || cleanText(card.textContent);
+    const author = parsed.author || findQuotedReplyAuthor(card, timeElement, previewElement) || "Quoted message";
+
+    const quote = document.createElement("blockquote");
+    quote.className = "teams-quote-card";
+    if (label) quote.setAttribute("aria-label", label);
+
+    const header = document.createElement("div");
+    header.className = "teams-quote-header";
+    const authorElement = document.createElement("span");
+    authorElement.className = "teams-quote-author";
+    authorElement.textContent = author;
+    header.append(authorElement);
+    if (timestamp) {
+      const timestampElement = document.createElement("span");
+      timestampElement.className = "teams-quote-time";
+      timestampElement.textContent = timestamp;
+      header.append(timestampElement);
+    }
+
+    const previewBlock = document.createElement("div");
+    previewBlock.className = "teams-quote-preview";
+    previewBlock.textContent = preview;
+    quote.append(header, previewBlock);
+    wrapper.replaceWith(quote);
+  }
+}
+
+function parseTeamsQuoteLabel(label: string): { author: string; timestamp: string; preview: string } {
+  const content = label.replace(/^Begin quote,\s*/i, "").replace(/,\s*End quote$/i, "").trim();
+  const [author = "", timestamp = "", ...preview] = content.split(/\s*,\s*/);
+  return {
+    author: cleanText(author),
+    timestamp: cleanText(timestamp),
+    preview: cleanText(preview.join(", "))
+  };
+}
+
+function findQuotedReplyAuthor(card: Element, timeElement: Element | null, previewElement: Element | null): string {
+  const spans = Array.from(card.querySelectorAll("span"));
+  const skipped = new Set([timeElement, previewElement].filter(Boolean));
+  return cleanText(spans.find((span) => !skipped.has(span) && cleanText(span.textContent))?.textContent);
+}
+
+function cleanText(value: string | null | undefined): string {
+  return (value ?? "").replace(/\s+/g, " ").trim();
 }
 
 function messageContentHtml(message: ArchiveMessage): string {
