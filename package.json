@@ -50,11 +50,13 @@
     ],
     "mac": {
       "category": "public.app-category.productivity",
-      "icon": "resources/app-icon.icns"
+      "icon": "resources/app-icon.icns",
+      "artifactName": "${productName}-${version}-${arch}-mac.${ext}"
     },
     "win": {
       "icon": "resources/app-icon.ico",
-      "target": "nsis"
+      "target": "nsis",
+      "artifactName": "${productName}-${version}-${arch}-win.${ext}"
     },
     "linux": {
       "category": "Utility",
