@@ -533,11 +533,13 @@ function initials(value: string): string {
 }
 
 function sanitizeMessageHtml(value: string): string {
-  const sanitized = DOMPurify.sanitize(value);
+  const sanitized = DOMPurify.sanitize(value, {
+    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel|file|data|blob|archive-file):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i
+  });
   const document = new DOMParser().parseFromString(`<div>${sanitized}</div>`, "text/html");
   for (const image of Array.from(document.querySelectorAll("img"))) {
     const src = image.getAttribute("src") ?? "";
-    if (!/^(data:|blob:|file:)/i.test(src)) image.remove();
+    if (!/^(data:|blob:|file:|archive-file:)/i.test(src)) image.remove();
   }
   return document.body.firstElementChild?.innerHTML ?? "";
 }

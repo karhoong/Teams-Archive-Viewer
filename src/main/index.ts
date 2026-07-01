@@ -1,5 +1,6 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, protocol, shell } from "electron";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { ArchiveStore } from "./archiveStore";
 import { GraphExtractor } from "./graphExtractor";
 import type { ExtractionOptions } from "../shared/types";
@@ -13,6 +14,9 @@ const APP_ID = "com.personal-lab.teams-archive-viewer";
 
 app.setName(APP_NAME);
 app.setAppUserModelId(APP_ID);
+protocol.registerSchemesAsPrivileged([
+  { scheme: "archive-file", privileges: { standard: true, secure: true, supportFetchAPI: true } }
+]);
 
 function getAppIconPath(): string {
   return app.isPackaged
@@ -69,6 +73,19 @@ function installAppMenu(): void {
       ];
 
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function registerArchiveFileProtocol(): void {
+  protocol.handle("archive-file", (request) => {
+    const url = new URL(request.url);
+    if (url.hostname !== "local") return new Response("Not found", { status: 404 });
+
+    const encoded = url.pathname.replace(/^\/+/, "");
+    const file = Buffer.from(encoded, "base64url").toString("utf8");
+    if (!store.isAllowedArchiveFile(file)) return new Response("Not found", { status: 404 });
+
+    return net.fetch(pathToFileURL(file).toString());
+  });
 }
 
 function createWindow(): void {
@@ -176,6 +193,7 @@ app.whenReady().then(() => {
     iconPath: getAppIconPath()
   });
   store = new ArchiveStore(app.getPath("userData"));
+  registerArchiveFileProtocol();
   registerIpc();
   createWindow();
   app.on("activate", () => {

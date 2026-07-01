@@ -63,6 +63,49 @@ describe("ArchiveStore", () => {
     expect(store.getMessages("c1")[0].bodyText).toBe("Hello archive");
   });
 
+  it("imports web-backup local image assets and rewrites message image sources", () => {
+    const backup = path.join(dir, "web-backup");
+    const imageDir = path.join(backup, "files", "Web Backup");
+    fs.mkdirSync(imageDir, { recursive: true });
+    fs.writeFileSync(path.join(backup, "chats.jsonl"), `${JSON.stringify({ id: "web-chat", topic: "Web Backup", chatType: "group" })}\n`);
+    fs.writeFileSync(path.join(imageDir, "m1-image.jpg"), "fake image");
+
+    const teamsImageUrl = "https://as-prod.asyncgw.teams.microsoft.com/image.jpg";
+    fs.writeFileSync(path.join(backup, "files.jsonl"), `${JSON.stringify({
+      fileId: "f1",
+      chatId: "web-chat",
+      chatTopic: "Web Backup",
+      messageId: "m1",
+      name: "image.jpg",
+      kind: "image",
+      status: "downloaded",
+      contentType: "image/jpeg",
+      contentUrl: teamsImageUrl,
+      localPath: "files/Web Backup/m1-image.jpg",
+      source: "teams-web-dom"
+    })}\n`);
+    fs.writeFileSync(path.join(backup, "chat_messages.jsonl"), `${JSON.stringify({
+      chatId: "web-chat",
+      message: {
+        id: "m1",
+        createdDateTime: "2026-01-01T00:00:00Z",
+        body: { content: `<p>Saved image</p><img src="${teamsImageUrl}">` },
+        from: { user: { id: "u1", displayName: "Ava" } },
+        attachments: [{ id: "f1", name: "image.jpg", contentType: "image/jpeg", contentUrl: teamsImageUrl }]
+      }
+    })}\n`);
+
+    const result = store.importJsonlDirectory(backup);
+    const message = store.getMessages("web-chat")[0];
+
+    expect(result.errors).toEqual([]);
+    expect(message.bodyHtml).toContain("archive-file://local/");
+    expect(message.bodyHtml).not.toContain(`src="${teamsImageUrl}"`);
+    expect(message.attachments[0].url).toMatch(/^archive-file:\/\/local\//);
+    expect(message.attachments[0].localPath).toContain(path.join("web-backup-assets"));
+    expect(fs.existsSync(message.attachments[0].localPath ?? "")).toBe(true);
+  });
+
   it("backfills participant counts from message senders when members are missing", () => {
     const backup = path.join(dir, "sender-only");
     fs.mkdirSync(backup);
