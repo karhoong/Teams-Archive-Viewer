@@ -124,6 +124,17 @@ describe("ArchiveStore", () => {
     expect(store.getCurrentUser()).toBeNull();
   });
 
+  it("persists and validates appearance and language preferences", () => {
+    expect(store.getPreferences()).toEqual({ theme: "system", language: "en" });
+    expect(store.setPreferences({ theme: "dark", language: "zh-TW" })).toEqual({ theme: "dark", language: "zh-TW" });
+
+    store.close();
+    store = new ArchiveStore(dir);
+
+    expect(store.getPreferences()).toEqual({ theme: "dark", language: "zh-TW" });
+    expect(store.setPreferences({ theme: "invalid", language: "invalid" } as never)).toEqual({ theme: "system", language: "en" });
+  });
+
   it("imports web-backup local image assets and rewrites message image sources", () => {
     const backup = path.join(dir, "web-backup");
     const imageDir = path.join(backup, "files", "Web Backup");

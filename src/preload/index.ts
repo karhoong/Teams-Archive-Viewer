@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { CurrentUser, ExtractionOptions, ExtractionProgress, ImportProgress, MessageFilters, MessagePageRequest, TeamsArchiveApi } from "../shared/types";
+import type { AppPreferences, CurrentUser, ExtractionOptions, ExtractionProgress, ImportProgress, MessageFilters, MessagePageRequest, TeamsArchiveApi } from "../shared/types";
 
 const api: TeamsArchiveApi = {
   getSnapshot: () => ipcRenderer.invoke("archive:getSnapshot"),
@@ -9,6 +9,7 @@ const api: TeamsArchiveApi = {
   getConversationParticipants: (conversationId: string) => ipcRenderer.invoke("archive:getConversationParticipants", conversationId),
   getConversationAttachments: (conversationId: string) => ipcRenderer.invoke("archive:getConversationAttachments", conversationId),
   setCurrentUser: (user: CurrentUser | null) => ipcRenderer.invoke("archive:setCurrentUser", user),
+  setPreferences: (preferences: AppPreferences) => ipcRenderer.invoke("archive:setPreferences", preferences),
   search: (query: string) => ipcRenderer.invoke("archive:search", query),
   findInConversation: (conversationId: string, query: string, filters?: MessageFilters) => ipcRenderer.invoke("archive:findInConversation", conversationId, query, filters),
   startExtraction: (options: ExtractionOptions) => ipcRenderer.invoke("extraction:start", options),

@@ -6,6 +6,7 @@ import { setImmediate as delayImmediate } from "node:timers/promises";
 import { DomUtils, parseDocument } from "htmlparser2";
 import type {
   ArchiveMessage,
+  AppPreferences,
   ArchiveStats,
   AttachmentRecord,
   ConversationFindResult,
@@ -437,6 +438,36 @@ export class ArchiveStore {
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `).run(JSON.stringify(currentUser));
     return currentUser;
+  }
+
+  getPreferences(): AppPreferences {
+    const defaults: AppPreferences = { theme: "system", language: "en" };
+    const row = this.db.prepare("SELECT value FROM settings WHERE key = 'preferences'").get() as { value: string } | undefined;
+    if (!row) return defaults;
+    try {
+      return this.normalizePreferences(JSON.parse(row.value) as Partial<AppPreferences>);
+    } catch {
+      return defaults;
+    }
+  }
+
+  setPreferences(preferences: AppPreferences): AppPreferences {
+    const normalized = this.normalizePreferences(preferences ?? {});
+    this.db.prepare(`
+      INSERT INTO settings (key, value)
+      VALUES ('preferences', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run(JSON.stringify(normalized));
+    return normalized;
+  }
+
+  private normalizePreferences(preferences: Partial<AppPreferences>): AppPreferences {
+    const themes: AppPreferences["theme"][] = ["system", "light", "dark"];
+    const languages: AppPreferences["language"][] = ["en", "zh-CN", "zh-TW", "ja", "es", "fr", "de", "pt", "ko", "ms"];
+    return {
+      theme: themes.includes(preferences.theme as AppPreferences["theme"]) ? preferences.theme as AppPreferences["theme"] : "system",
+      language: languages.includes(preferences.language as AppPreferences["language"]) ? preferences.language as AppPreferences["language"] : "en"
+    };
   }
 
   private queryMessages(conversationId: string, filters: MessageFilters = {}, direction: "ASC" | "DESC"): ArchiveMessage[] {

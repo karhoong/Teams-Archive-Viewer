@@ -11,14 +11,20 @@ import {
   Filter,
   HardDrive,
   Import,
+  Info,
+  Languages,
   Link,
   Loader2,
   MessageSquare,
+  Monitor,
+  Moon,
   Paperclip,
   RotateCcw,
   Search,
+  Settings,
   ShieldCheck,
   Sparkles,
+  Sun,
   Users,
   X,
   ZoomIn,
@@ -28,6 +34,8 @@ import { useEffect, useRef, useState } from "react";
 import type { MouseEvent, ReactElement } from "react";
 import type {
   ArchiveMessage,
+  AppLanguage,
+  AppPreferences,
   AppSnapshot,
   AttachmentRecord,
   ConversationSummary,
@@ -39,6 +47,7 @@ import type {
   ParticipantRecord,
   SearchResult
 } from "../shared/types";
+import { createTranslator, I18nProvider, languageOptions, useI18n } from "./i18n";
 
 const defaultExtraction: ExtractionOptions = {
   clientId: "7f586887-37d3-4d1f-89cf-153c7d1bbe54",
@@ -49,7 +58,7 @@ const defaultExtraction: ExtractionOptions = {
 
 const messagePageSize = 80;
 
-type ActiveView = "chats" | "search" | "storage";
+type ActiveView = "chats" | "search" | "storage" | "settings";
 type ChatTab = "chat" | "shared";
 type ImageViewerState = { source: string; name: string };
 
@@ -87,6 +96,8 @@ export default function App(): ReactElement {
   const [imageViewer, setImageViewer] = useState<ImageViewerState | null>(null);
   const [participants, setParticipants] = useState<ParticipantRecord[]>([]);
   const findRequestRef = useRef(0);
+  const preferences = snapshot?.preferences ?? { theme: "system", language: "en" };
+  const t = createTranslator(preferences.language);
 
   async function refresh(preferredConversationId = selectedId): Promise<void> {
     const next = await window.teamsArchive.getSnapshot();
@@ -104,6 +115,24 @@ export default function App(): ReactElement {
       removeImport();
     };
   }, []);
+
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const applyTheme = (): void => {
+      const resolved = preferences.theme === "system" ? (media.matches ? "dark" : "light") : preferences.theme;
+      document.documentElement.dataset.theme = resolved;
+      document.documentElement.style.colorScheme = resolved;
+    };
+    applyTheme();
+    if (preferences.theme !== "system") return;
+    media.addEventListener("change", applyTheme);
+    return () => media.removeEventListener("change", applyTheme);
+  }, [preferences.theme]);
+
+  useEffect(() => {
+    document.documentElement.lang = preferences.language;
+    document.title = `Teams Archive Viewer v${snapshot?.appVersion ?? "1.0.1"}`;
+  }, [preferences.language, snapshot?.appVersion]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -158,11 +187,11 @@ export default function App(): ReactElement {
   const chatFindDirty = chatFindQuery.trim() !== chatFindCommittedQuery;
   const activeFindMessageId = chatFindMatches[activeFindIndex] ?? focusedMessageId;
   const chatFindCounter = chatFindLoading
-    ? "Finding..."
+    ? t("finding")
     : !chatFindQuery.trim()
       ? "0/0"
       : chatFindDirty
-        ? "Press Enter"
+        ? t("pressEnter")
         : `${chatFindMatches.length ? activeFindIndex + 1 : 0}/${chatFindMatches.length}`;
 
   useEffect(() => {
@@ -234,7 +263,7 @@ export default function App(): ReactElement {
 
   async function runImport(kind: "jsonl" | "html"): Promise<void> {
     setImporting(true);
-    setImportProgress({ phase: "selecting", message: "Choose a backup folder..." });
+    setImportProgress({ phase: "selecting", message: t("chooseBackupFolder") });
     try {
       const result = kind === "jsonl" ? await window.teamsArchive.importJsonlDirectory() : await window.teamsArchive.importHtmlDirectory();
       if (result) {
@@ -255,7 +284,7 @@ export default function App(): ReactElement {
   }
 
   async function resetArchive(): Promise<void> {
-    const confirmed = window.confirm("Clear all indexed chats and local backups? This cannot be undone.");
+    const confirmed = window.confirm(t("archiveResetConfirm"));
     if (!confirmed) return;
     await window.teamsArchive.resetArchive();
     setSelectedId(null);
@@ -272,7 +301,13 @@ export default function App(): ReactElement {
     setParticipants([]);
     setActiveView("chats");
     await refresh(null);
-    setNotice("Archive reset. Ready for a new extraction or import.");
+    setNotice(t("archiveReset"));
+  }
+
+  async function savePreferences(next: AppPreferences): Promise<void> {
+    const saved = await window.teamsArchive.setPreferences(next);
+    setSnapshot((current) => current ? { ...current, preferences: saved } : current);
+    setNotice(createTranslator(saved.language)("preferencesSaved"));
   }
 
   async function saveCurrentUser(user: CurrentUser | null): Promise<void> {
@@ -316,22 +351,25 @@ export default function App(): ReactElement {
   }
 
   return (
+    <I18nProvider language={preferences.language}>
     <div className="app-shell">
       <nav className="rail">
         <div className="rail-mark"><Archive size={23} /></div>
-        <button className={`rail-button ${activeView === "chats" ? "active" : ""}`} onClick={() => setActiveView("chats")} title="Chats"><MessageSquare size={21} /></button>
-        <button className={`rail-button ${activeView === "search" ? "active" : ""}`} onClick={() => setActiveView("search")} title="Search"><Search size={21} /></button>
-        <button className={`rail-button ${activeView === "storage" ? "active" : ""}`} onClick={() => setActiveView("storage")} title="Storage"><HardDrive size={21} /></button>
+        <button className={`rail-button ${activeView === "chats" ? "active" : ""}`} onClick={() => setActiveView("chats")} title={t("chats")}><MessageSquare size={21} /></button>
+        <button className={`rail-button ${activeView === "search" ? "active" : ""}`} onClick={() => setActiveView("search")} title={t("search")}><Search size={21} /></button>
+        <button className={`rail-button ${activeView === "storage" ? "active" : ""}`} onClick={() => setActiveView("storage")} title={t("storage")}><HardDrive size={21} /></button>
+        <button className={`rail-button rail-settings ${activeView === "settings" ? "active" : ""}`} onClick={() => setActiveView("settings")} title={t("settings")}><Settings size={21} /></button>
+        <span className="rail-version">v{snapshot?.appVersion ?? "1.0.1"}</span>
       </nav>
 
       <aside className="sidebar">
         <div className="sidebar-header">
           <div>
-            <p className="eyebrow">Read-only backup</p>
-            <h1>{activeView === "search" ? "Search" : activeView === "storage" ? "Storage" : "Chats"}</h1>
-            {activeView === "chats" && <span className="sidebar-subtitle">{conversations.length} chats · {snapshot?.stats.messages ?? 0} messages</span>}
+            <p className="eyebrow">{t("readOnlyBackup")}</p>
+            <h1>{activeView === "search" ? t("search") : activeView === "storage" ? t("storage") : activeView === "settings" ? t("settings") : t("chats")}</h1>
+            {activeView === "chats" && <span className="sidebar-subtitle">{conversations.length} {t("chats").toLocaleLowerCase()} · {snapshot?.stats.messages ?? 0} {t("messages")}</span>}
           </div>
-          <button className="icon-button" onClick={() => setShowExtract(true)} title="Extract from Microsoft">
+          <button className="icon-button" onClick={() => setShowExtract(true)} title={t("extractFromMicrosoft")}>
             <Download size={18} />
           </button>
         </div>
@@ -345,6 +383,8 @@ export default function App(): ReactElement {
             onDemo={runSeed}
             onReset={resetArchive}
           />
+        ) : activeView === "settings" ? (
+          <SettingsSidebar version={snapshot?.appVersion ?? "1.0.1"} preferences={preferences} />
         ) : (
           <>
             <div className="search-box">
@@ -356,7 +396,7 @@ export default function App(): ReactElement {
                   setQuery(event.target.value);
                   setActiveView("search");
                 }}
-                placeholder="Search archive"
+                placeholder={t("searchArchive")}
               />
             </div>
 
@@ -389,20 +429,26 @@ export default function App(): ReactElement {
 
             <div className="storage-card">
               <ShieldCheck size={18} />
-              <span>{snapshot?.stats.messages ?? 0} messages stored locally</span>
+              <span>{t("messagesStoredLocally", { count: snapshot?.stats.messages ?? 0 })}</span>
             </div>
           </>
         )}
       </aside>
 
       <main className="content">
-        {!hasData ? (
+        {activeView === "settings" ? (
+          <SettingsPage
+            preferences={preferences}
+            version={snapshot?.appVersion ?? "1.0.1"}
+            onChange={(next) => void savePreferences(next)}
+          />
+        ) : !hasData ? (
           <EmptyState onExtract={() => setShowExtract(true)} onJsonl={() => runImport("jsonl")} onHtml={() => runImport("html")} onDemo={runSeed} />
         ) : (
           <>
             <header className="chat-header">
               <div className="chat-profile-row">
-                <button className="current-user-button" onClick={() => setShowCurrentUser(true)} title={currentUser?.displayName ?? "Set current user"}>
+                <button className="current-user-button" onClick={() => setShowCurrentUser(true)} title={currentUser?.displayName ?? t("setCurrentUser")}>
                   <Avatar className="current-user-avatar" name={currentUser?.displayName ?? "Me"} url={currentUser?.avatarUrl ?? null} />
                 </button>
               </div>
@@ -410,19 +456,19 @@ export default function App(): ReactElement {
                 <div className="chat-title-block">
                   <Avatar className="large-avatar" name={selected?.title ?? "Archive"} url={selected?.avatarUrl ?? null} />
                   <div className="chat-heading">
-                    <button className="chat-name-button" disabled={!selected} onClick={() => setShowParticipants(true)} title="View participants">
-                      <h2>{selected?.title ?? "Select a chat"}</h2>
+                    <button className="chat-name-button" disabled={!selected} onClick={() => setShowParticipants(true)} title={t("viewParticipants")}>
+                      <h2>{selected?.title ?? t("selectChat")}</h2>
                       <Users size={15} />
                       <span>{selected?.participantCount ?? 0}</span>
                     </button>
                     <nav className="chat-tabs" aria-label="Chat sections">
-                      <button className={chatTab === "chat" ? "active" : ""} onClick={() => setChatTab("chat")}>Chat</button>
-                      <button className={chatTab === "shared" ? "active" : ""} onClick={() => setChatTab("shared")}>Shared</button>
+                      <button className={chatTab === "chat" ? "active" : ""} onClick={() => setChatTab("chat")}>{t("chat")}</button>
+                      <button className={chatTab === "shared" ? "active" : ""} onClick={() => setChatTab("shared")}>{t("shared")}</button>
                     </nav>
                   </div>
                 </div>
                 <div className="chat-header-tools">
-                  <button className={`chat-search-toggle ${showChatSearch ? "active" : ""}`} onClick={() => setShowChatSearch((value) => !value)} title="Find in chat">
+                  <button className={`chat-search-toggle ${showChatSearch ? "active" : ""}`} onClick={() => setShowChatSearch((value) => !value)} title={t("findInChat")}>
                     <Search size={18} />
                   </button>
                 </div>
@@ -448,8 +494,8 @@ export default function App(): ReactElement {
                     />
 
                     <footer className="composer-readonly">
-                      <span>Archive is read-only</span>
-                      <p>Messages and attachments are preserved for viewing. Sending is disabled.</p>
+                      <span>{t("archiveReadOnly")}</span>
+                      <p>{t("sendingDisabled")}</p>
                     </footer>
                   </>
                 ) : (
@@ -464,8 +510,8 @@ export default function App(): ReactElement {
               {showChatSearch && (
                 <aside className="chat-search-panel">
                   <header>
-                    <strong>Find in chat</strong>
-                    <button className="icon-button" onClick={() => setShowChatSearch(false)} title="Close search"><X size={18} /></button>
+                    <strong>{t("findInChat")}</strong>
+                    <button className="icon-button" onClick={() => setShowChatSearch(false)} title={t("closeSearch")}><X size={18} /></button>
                   </header>
                   <div className="chat-find panel-find">
                     <Search size={15} />
@@ -489,7 +535,7 @@ export default function App(): ReactElement {
                         event.preventDefault();
                         void runChatFind();
                       }}
-                      placeholder="Enter a search keyword..."
+                      placeholder={t("enterKeyword")}
                     />
                     <span>{chatFindCounter}</span>
                     <button disabled={chatFindMatches.length === 0 || chatFindDirty || chatFindLoading} onClick={() => moveFindMatch(-1)} title="Previous match"><ArrowUp size={15} /></button>
@@ -499,14 +545,14 @@ export default function App(): ReactElement {
                     <label>
                       <Filter size={15} />
                       <select value={filters.sender ?? ""} onChange={(event) => setFilters({ ...filters, sender: event.target.value || undefined })}>
-                        <option value="">All senders</option>
+                        <option value="">{t("allSenders")}</option>
                         {senders.map((sender) => <option key={sender} value={sender}>{sender}</option>)}
                       </select>
                     </label>
                     <label><CalendarDays size={15} /><input type="date" value={filters.dateFrom ?? ""} onChange={(event) => setFilters({ ...filters, dateFrom: event.target.value || undefined })} /></label>
                     <label><CalendarDays size={15} /><input type="date" value={filters.dateTo ?? ""} onChange={(event) => setFilters({ ...filters, dateTo: event.target.value || undefined })} /></label>
-                    <label className="check"><input type="checkbox" checked={Boolean(filters.hasAttachments)} onChange={(event) => setFilters({ ...filters, hasAttachments: event.target.checked || undefined })} /> Attachments</label>
-                    <button className="clear-filters" onClick={() => setFilters({})}>Clear filters</button>
+                    <label className="check"><input type="checkbox" checked={Boolean(filters.hasAttachments)} onChange={(event) => setFilters({ ...filters, hasAttachments: event.target.checked || undefined })} /> {t("attachments")}</label>
+                    <button className="clear-filters" onClick={() => setFilters({})}>{t("clearFilters")}</button>
                   </div>
                 </aside>
               )}
@@ -564,14 +610,97 @@ export default function App(): ReactElement {
 
       {notice && <button className="toast" onClick={() => setNotice(null)}>{notice}</button>}
     </div>
+    </I18nProvider>
+  );
+}
+
+function SettingsSidebar(props: { version: string; preferences: AppPreferences }): ReactElement {
+  const { t } = useI18n();
+  return (
+    <div className="settings-sidebar">
+      <div className="settings-sidebar-item">
+        <Languages size={18} />
+        <span><strong>{t("language")}</strong><small>{languageOptions.find((option) => option.value === props.preferences.language)?.label}</small></span>
+      </div>
+      <div className="settings-sidebar-item">
+        {props.preferences.theme === "dark" ? <Moon size={18} /> : props.preferences.theme === "light" ? <Sun size={18} /> : <Monitor size={18} />}
+        <span><strong>{t("theme")}</strong><small>{t(props.preferences.theme === "system" ? "followSystem" : props.preferences.theme)}</small></span>
+      </div>
+      <div className="settings-sidebar-item">
+        <Info size={18} />
+        <span><strong>{t("version")}</strong><small>v{props.version}</small></span>
+      </div>
+    </div>
+  );
+}
+
+function SettingsPage(props: { preferences: AppPreferences; version: string; onChange(preferences: AppPreferences): void }): ReactElement {
+  const { t } = useI18n();
+  const themes: Array<{ value: AppPreferences["theme"]; icon: ReactElement; label: string }> = [
+    { value: "system", icon: <Monitor size={20} />, label: t("followSystem") },
+    { value: "light", icon: <Sun size={20} />, label: t("light") },
+    { value: "dark", icon: <Moon size={20} />, label: t("dark") }
+  ];
+  return (
+    <section className="settings-page">
+      <header>
+        <p className="eyebrow">{t("preferences")}</p>
+        <h2>{t("appearanceAndLanguage")}</h2>
+      </header>
+
+      <div className="settings-section">
+        <div className="settings-section-copy">
+          <h3>{t("theme")}</h3>
+          <p>{t("themeHelp")}</p>
+        </div>
+        <div className="theme-options" role="radiogroup" aria-label={t("theme")}>
+          {themes.map((theme) => (
+            <button
+              key={theme.value}
+              className={props.preferences.theme === theme.value ? "selected" : ""}
+              role="radio"
+              aria-checked={props.preferences.theme === theme.value}
+              onClick={() => props.onChange({ ...props.preferences, theme: theme.value })}
+            >
+              {theme.icon}<span>{theme.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="settings-section">
+        <div className="settings-section-copy">
+          <h3>{t("language")}</h3>
+          <p>{t("languageHelp")}</p>
+        </div>
+        <label className="language-select">
+          <Languages size={18} />
+          <select
+            value={props.preferences.language}
+            onChange={(event) => props.onChange({ ...props.preferences, language: event.target.value as AppLanguage })}
+          >
+            {languageOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </label>
+      </div>
+
+      <div className="settings-section app-info-section">
+        <div className="settings-section-copy">
+          <h3>{t("appInformation")}</h3>
+          <p>{t("appName")}</p>
+        </div>
+        <span className="version-badge">{t("version")} {props.version}</span>
+      </div>
+    </section>
   );
 }
 
 function SearchPanel(props: { query: string; searchResults: SearchResult[]; onSelect(result: SearchResult): void }): ReactElement {
+  const { t, locale } = useI18n();
   if (!props.query.trim()) {
     return (
       <div className="sidebar-body">
-        <p className="empty-list">Type in the search box to find messages, senders, chat names, and attachments.</p>
+        <p className="empty-list">{t("typeToSearch")}</p>
       </div>
     );
   }
@@ -579,21 +708,22 @@ function SearchPanel(props: { query: string; searchResults: SearchResult[]; onSe
   return (
     <div className="sidebar-body">
       <div className="search-results expanded">
-        <p className="section-label">{props.searchResults.length} results</p>
+        <p className="section-label">{t("results", { count: props.searchResults.length })}</p>
         {props.searchResults.map((result) => (
           <button key={`${result.conversationId}:${result.messageId}`} onClick={() => props.onSelect(result)}>
             <span>{result.conversationTitle}</span>
-            <small>{result.senderName} · {formatShortDate(result.createdAt)}</small>
+            <small>{result.senderName} · {formatShortDate(result.createdAt, locale)}</small>
             <small dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(result.snippet) }} />
           </button>
         ))}
-        {props.searchResults.length === 0 && <p className="empty-list compact">No matches found.</p>}
+        {props.searchResults.length === 0 && <p className="empty-list compact">{t("noMatches")}</p>}
       </div>
     </div>
   );
 }
 
 function ConversationList(props: { conversations: ConversationSummary[]; selectedId: string | null; onSelect(conversationId: string): void }): ReactElement {
+  const { t, locale } = useI18n();
   return (
     <div className="conversation-list">
       {props.conversations.map((conversation) => (
@@ -606,17 +736,17 @@ function ConversationList(props: { conversations: ConversationSummary[]; selecte
           <div className="conversation-copy">
             <div className="conversation-title-row">
               <strong>{conversation.title}</strong>
-              <time>{formatShortDate(conversation.lastMessageAt)}</time>
+              <time>{formatShortDate(conversation.lastMessageAt, locale)}</time>
             </div>
             <div className="conversation-meta-row">
-              <small>{conversationTypeLabel(conversation.type)}</small>
-              <small>{conversation.messageCount} messages</small>
+              <small>{conversationTypeLabel(conversation.type, t)}</small>
+              <small>{conversation.messageCount} {t("messages")}</small>
             </div>
-            <span>{conversation.lastMessagePreview || `${conversation.messageCount} archived messages`}</span>
+            <span>{conversation.lastMessagePreview || `${conversation.messageCount} ${t("archivedMessages")}`}</span>
           </div>
         </button>
       ))}
-      {props.conversations.length === 0 && <p className="empty-list">No chats loaded yet.</p>}
+      {props.conversations.length === 0 && <p className="empty-list">{t("noChats")}</p>}
     </div>
   );
 }
@@ -629,6 +759,7 @@ function StoragePanel(props: {
   onDemo(): void;
   onReset(): void;
 }): ReactElement {
+  const { t } = useI18n();
   const stats = props.snapshot?.stats;
   return (
     <div className="storage-panel">
@@ -636,53 +767,54 @@ function StoragePanel(props: {
         <ShieldCheck size={18} />
         <div>
           <strong>{stats?.messages ?? 0}</strong>
-          <span>messages stored locally</span>
+          <span>{t("messagesStoredLocally", { count: stats?.messages ?? 0 }).replace(String(stats?.messages ?? 0), "").trim()}</span>
         </div>
       </div>
       <div className="storage-stat">
         <Users size={18} />
         <div>
           <strong>{stats?.conversations ?? 0}</strong>
-          <span>conversations indexed</span>
+          <span>{t("conversationsIndexed")}</span>
         </div>
       </div>
       <div className="storage-stat">
         <Paperclip size={18} />
         <div>
           <strong>{stats?.attachments ?? 0}</strong>
-          <span>attachments referenced</span>
+          <span>{t("attachmentsReferenced")}</span>
         </div>
       </div>
 
       <div className="storage-paths">
-        <p className="section-label">Local storage</p>
-        <span>{stats?.backupRoot ?? "Backup folder not created yet"}</span>
-        <span>{stats?.databasePath ?? "Database not created yet"}</span>
+        <p className="section-label">{t("localStorage")}</p>
+        <span>{stats?.backupRoot ?? t("backupNotCreated")}</span>
+        <span>{stats?.databasePath ?? t("databaseNotCreated")}</span>
       </div>
 
       <div className="sidebar-actions">
-        <button className="primary" onClick={props.onExtract}><Download size={17} /> Extract from Microsoft</button>
-        <button onClick={props.onJsonl}><FileJson size={17} /> Import JSONL</button>
-        <button onClick={props.onHtml}><FileText size={17} /> Import HTML</button>
-        <button onClick={props.onDemo}><Sparkles size={17} /> Load Demo</button>
-        <button className="danger" onClick={props.onReset}><RotateCcw size={17} /> Reset Archive</button>
+        <button className="primary" onClick={props.onExtract}><Download size={17} /> {t("extractFromMicrosoft")}</button>
+        <button onClick={props.onJsonl}><FileJson size={17} /> {t("importJsonl")}</button>
+        <button onClick={props.onHtml}><FileText size={17} /> {t("importHtml")}</button>
+        <button onClick={props.onDemo}><Sparkles size={17} /> {t("loadDemo")}</button>
+        <button className="danger" onClick={props.onReset}><RotateCcw size={17} /> {t("resetArchive")}</button>
       </div>
     </div>
   );
 }
 
 function EmptyState(props: { onExtract: () => void; onJsonl: () => void; onHtml: () => void; onDemo: () => void }): ReactElement {
+  const { t } = useI18n();
   return (
     <section className="empty-state">
       <div className="empty-icon"><Sparkles size={32} /></div>
-      <p className="eyebrow">No archive loaded</p>
-      <h2>Start with a Teams backup or import an existing export.</h2>
-      <p className="empty-copy">Everything stays on this machine. The viewer is read-only and keeps raw data beside a searchable local index.</p>
+      <p className="eyebrow">{t("noArchiveLoaded")}</p>
+      <h2>{t("emptyTitle")}</h2>
+      <p className="empty-copy">{t("emptyCopy")}</p>
       <div className="empty-actions">
-        <button className="primary" onClick={props.onExtract}><Download size={18} /> Extract from Microsoft Teams</button>
-        <button onClick={props.onJsonl}><Import size={18} /> Import JSONL Backup</button>
-        <button onClick={props.onHtml}><FileText size={18} /> Import HTML Export</button>
-        <button onClick={props.onDemo}><Sparkles size={18} /> Load Demo Data</button>
+        <button className="primary" onClick={props.onExtract}><Download size={18} /> {t("extractTeams")}</button>
+        <button onClick={props.onJsonl}><Import size={18} /> {t("importJsonlBackup")}</button>
+        <button onClick={props.onHtml}><FileText size={18} /> {t("importHtmlExport")}</button>
+        <button onClick={props.onDemo}><Sparkles size={18} /> {t("loadDemoData")}</button>
       </div>
     </section>
   );
@@ -708,15 +840,16 @@ function ParticipantsModal(props: {
   onClose(): void;
   onSetCurrentUser(participant: ParticipantRecord): void;
 }): ReactElement {
+  const { t } = useI18n();
   return (
     <div className="modal-backdrop">
       <section className="participants-panel">
         <header>
           <div>
-            <p className="eyebrow">Participants</p>
+            <p className="eyebrow">{t("participants")}</p>
             <h2>{props.conversation.title}</h2>
           </div>
-          <button className="icon-button" onClick={props.onClose} title="Close"><X size={18} /></button>
+          <button className="icon-button" onClick={props.onClose} title={t("close")}><X size={18} /></button>
         </header>
         <div className="participant-list">
           {props.participants.map((participant) => (
@@ -724,11 +857,11 @@ function ParticipantsModal(props: {
               <Avatar className="participant-avatar" name={participant.displayName} url={participant.avatarUrl} />
               <span>
                 <strong>{participant.displayName}</strong>
-                <small>{participant.email ?? participant.userId ?? "No email captured"}</small>
+                <small>{participant.email ?? participant.userId ?? t("noEmail")}</small>
               </span>
             </button>
           ))}
-          {props.participants.length === 0 && <p className="empty-list">No participants captured for this chat.</p>}
+          {props.participants.length === 0 && <p className="empty-list">{t("noParticipants")}</p>}
         </div>
       </section>
     </div>
@@ -741,6 +874,7 @@ function CurrentUserModal(props: {
   onClose(): void;
   onSave(user: CurrentUser | null): void;
 }): ReactElement {
+  const { t } = useI18n();
   const [displayName, setDisplayName] = useState(props.currentUser?.displayName ?? "");
   const [email, setEmail] = useState(props.currentUser?.email ?? "");
   const [userId, setUserId] = useState(props.currentUser?.userId ?? "");
@@ -760,24 +894,24 @@ function CurrentUserModal(props: {
       <section className="current-user-panel">
         <header>
           <div>
-            <p className="eyebrow">Current User</p>
-            <h2>Message identity</h2>
+            <p className="eyebrow">{t("currentUser")}</p>
+            <h2>{t("messageIdentity")}</h2>
           </div>
-          <button className="icon-button" onClick={props.onClose} title="Close"><X size={18} /></button>
+          <button className="icon-button" onClick={props.onClose} title={t("close")}><X size={18} /></button>
         </header>
         <label>
-          Pick from this chat
+          {t("pickFromChat")}
           <select defaultValue="" onChange={(event) => applyParticipant(event.target.value)}>
-            <option value="">Choose participant</option>
+            <option value="">{t("chooseParticipant")}</option>
             {props.participants.map((participant) => <option key={participant.id} value={participant.id}>{participant.displayName}</option>)}
           </select>
         </label>
-        <label>Display name<input value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label>
-        <label>Email<input value={email} onChange={(event) => setEmail(event.target.value)} /></label>
-        <label>User ID<input value={userId} onChange={(event) => setUserId(event.target.value)} /></label>
+        <label>{t("displayName")}<input value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label>
+        <label>{t("email")}<input value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+        <label>{t("userId")}<input value={userId} onChange={(event) => setUserId(event.target.value)} /></label>
         <div className="modal-actions">
-          <button onClick={() => props.onSave(null)}>Clear</button>
-          <button className="primary" onClick={() => props.onSave({ displayName, email: email || null, userId: userId || null, avatarUrl: avatarUrl || null })} disabled={!displayName.trim()}>Save</button>
+          <button onClick={() => props.onSave(null)}>{t("clear")}</button>
+          <button className="primary" onClick={() => props.onSave({ displayName, email: email || null, userId: userId || null, avatarUrl: avatarUrl || null })} disabled={!displayName.trim()}>{t("save")}</button>
         </div>
       </section>
     </div>
@@ -797,6 +931,7 @@ function MessageTimeline(props: {
   onOpenFile(source: string): void;
   onOpenImage(image: ImageViewerState): void;
 }): ReactElement {
+  const { t, locale } = useI18n();
   let lastDay = "";
   useEffect(() => {
     if (!props.activeMessageId) return;
@@ -818,14 +953,14 @@ function MessageTimeline(props: {
       <div className="timeline-pager">
         {props.hasOlderMessages ? (
           <button onClick={props.onLoadOlder} disabled={props.loadingMessages}>
-            {props.loadingMessages ? "Loading..." : `Load older messages (${props.loadedCount} of ${props.totalCount})`}
+            {props.loadingMessages ? t("loading") : t("loadOlder", { loaded: props.loadedCount, total: props.totalCount })}
           </button>
         ) : (
-          <span>{props.totalCount === 0 ? "No messages match these filters" : `Showing ${props.loadedCount} of ${props.totalCount} messages`}</span>
+          <span>{props.totalCount === 0 ? t("noFilterMatches") : t("showingMessages", { loaded: props.loadedCount, total: props.totalCount })}</span>
         )}
       </div>
       {props.messages.map((message) => {
-        const day = formatDay(message.createdAt);
+        const day = formatDay(message.createdAt, locale);
         const showDay = day !== lastDay;
         const ownMessage = isOwnMessage(message, props.currentUser);
         lastDay = day;
@@ -837,9 +972,9 @@ function MessageTimeline(props: {
               <div className="message-body">
                 <div className="message-meta">
                   <strong>{message.senderName}</strong>
-                  <time>{formatTime(message.createdAt)}</time>
-                  {message.editedAt && <span>Edited</span>}
-                  {message.deletedAt && <span>Deleted</span>}
+                  <time>{formatTime(message.createdAt, locale)}</time>
+                  {message.editedAt && <span>{t("edited")}</span>}
+                  {message.deletedAt && <span>{t("deleted")}</span>}
                   {message.importance && message.importance !== "normal" && <em>{message.importance}</em>}
                 </div>
                 <div
@@ -856,7 +991,7 @@ function MessageTimeline(props: {
                           key={attachment.id}
                           className={available ? "" : "unavailable"}
                           disabled={!available}
-                          title={available ? attachment.name : `${attachment.name} is not available in this backup`}
+                          title={available ? attachment.name : `${attachment.name}: ${t("notAvailable")}`}
                           onClick={() => {
                             if (!attachment.url || !available) return;
                             if (isImageAttachment(attachment)) props.onOpenImage({ source: attachment.url, name: attachment.name });
@@ -865,7 +1000,7 @@ function MessageTimeline(props: {
                         >
                           {available ? <Paperclip size={15} /> : <FileWarning size={15} />}
                           {attachment.name}
-                          {available ? <Link size={13} /> : <span className="attachment-status">{attachment.status ?? "not available"}</span>}
+                          {available ? <Link size={13} /> : <span className="attachment-status">{attachment.status ?? t("notAvailable")}</span>}
                         </button>
                       );
                     })}
@@ -881,6 +1016,7 @@ function MessageTimeline(props: {
 }
 
 function ImageViewer(props: { image: ImageViewerState; onClose(): void; onSave(): void }): ReactElement {
+  const { t } = useI18n();
   const [zoom, setZoom] = useState(1);
 
   useEffect(() => {
@@ -909,11 +1045,11 @@ function ImageViewer(props: { image: ImageViewerState; onClose(): void; onSave()
         <header>
           <strong>{props.image.name}</strong>
           <div className="image-viewer-actions">
-            <button className="icon-button" onClick={() => setZoom((value) => Math.max(0.25, value - 0.25))} title="Zoom out"><ZoomOut size={17} /></button>
-            <button onClick={() => setZoom(1)} title="Reset zoom">{Math.round(zoom * 100)}%</button>
-            <button className="icon-button" onClick={() => setZoom((value) => Math.min(4, value + 0.25))} title="Zoom in"><ZoomIn size={17} /></button>
-            <button onClick={props.onSave} title="Save image"><Download size={16} /> Download</button>
-            <button className="icon-button" onClick={props.onClose} title="Close"><X size={18} /></button>
+            <button className="icon-button" onClick={() => setZoom((value) => Math.max(0.25, value - 0.25))} title={t("zoomOut")}><ZoomOut size={17} /></button>
+            <button onClick={() => setZoom(1)} title={t("resetZoom")}>{Math.round(zoom * 100)}%</button>
+            <button className="icon-button" onClick={() => setZoom((value) => Math.min(4, value + 0.25))} title={t("zoomIn")}><ZoomIn size={17} /></button>
+            <button onClick={props.onSave} title={t("saveImage")}><Download size={16} /> {t("download")}</button>
+            <button className="icon-button" onClick={props.onClose} title={t("close")}><X size={18} /></button>
           </div>
         </header>
         <div className="image-viewer-stage">
@@ -929,12 +1065,13 @@ function SharedPanel(props: {
   onOpenFile(source: string): void;
   onOpenImage(image: ImageViewerState): void;
 }): ReactElement {
+  const { t } = useI18n();
   return (
     <section className="shared-panel">
       <header>
         <div>
-          <p className="eyebrow">Shared</p>
-          <h3>{props.attachments.length} files</h3>
+          <p className="eyebrow">{t("shared")}</p>
+          <h3>{t("files", { count: props.attachments.length })}</h3>
         </div>
       </header>
       <div className="shared-list">
@@ -954,12 +1091,12 @@ function SharedPanel(props: {
               {available ? <Paperclip size={17} /> : <FileWarning size={17} />}
               <span>
                 <strong>{attachment.name}</strong>
-                <small>{available ? "Available in local backup" : attachment.status ?? "Not available"}</small>
+                <small>{available ? t("availableLocal") : attachment.status ?? t("notAvailable")}</small>
               </span>
             </button>
           );
         })}
-        {props.attachments.length === 0 && <p className="empty-list">No shared files captured for this chat.</p>}
+        {props.attachments.length === 0 && <p className="empty-list">{t("noSharedFiles")}</p>}
       </div>
     </section>
   );
@@ -973,19 +1110,20 @@ function ExtractionPanel(props: {
   onClose(): void;
   onStart(): void;
 }): ReactElement {
+  const { t } = useI18n();
   return (
     <div className="modal-backdrop">
       <section className="extract-panel">
         <header>
           <div>
-            <p className="eyebrow">Microsoft Graph</p>
-            <h2>Extract chats</h2>
+            <p className="eyebrow">{t("microsoftGraph")}</p>
+            <h2>{t("extractChats")}</h2>
           </div>
-          <button className="icon-button" onClick={props.onClose}>x</button>
+          <button className="icon-button" onClick={props.onClose} title={t("close")}><X size={18} /></button>
         </header>
-        <label>Client ID<input value={props.options.clientId} onChange={(event) => props.setOptions({ ...props.options, clientId: event.target.value })} /></label>
-        <label>Tenant<input value={props.options.tenantId} onChange={(event) => props.setOptions({ ...props.options, tenantId: event.target.value })} /></label>
-        <label>Scopes<input value={props.options.scopes} onChange={(event) => props.setOptions({ ...props.options, scopes: event.target.value })} /></label>
+        <label>{t("clientId")}<input value={props.options.clientId} onChange={(event) => props.setOptions({ ...props.options, clientId: event.target.value })} /></label>
+        <label>{t("tenant")}<input value={props.options.tenantId} onChange={(event) => props.setOptions({ ...props.options, tenantId: event.target.value })} /></label>
+        <label>{t("scopes")}<input value={props.options.scopes} onChange={(event) => props.setOptions({ ...props.options, scopes: event.target.value })} /></label>
         {props.progress?.deviceCode && (
           <div className="device-code">
             <strong>{props.progress.deviceCode.userCode}</strong>
@@ -1002,7 +1140,7 @@ function ExtractionPanel(props: {
         )}
         <button className="primary wide" disabled={props.extracting} onClick={props.onStart}>
           {props.extracting ? <Loader2 className="spin" size={18} /> : <Download size={18} />}
-          Start extraction
+          {t("startExtraction")}
         </button>
       </section>
     </div>
@@ -1173,24 +1311,23 @@ function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-function conversationTypeLabel(value: ConversationSummary["type"]): string {
-  if (value === "oneOnOne") return "Direct chat";
-  if (value === "group") return "Group chat";
-  if (value === "meeting") return "Meeting chat";
-  return "Chat";
+function conversationTypeLabel(value: ConversationSummary["type"], t: ReturnType<typeof createTranslator>): string {
+  if (value === "oneOnOne") return t("oneOnOne");
+  if (value === "meeting") return t("meetingChat");
+  return t("groupChat");
 }
 
-function formatShortDate(value: string | null): string {
+function formatShortDate(value: string | null, locale = "en"): string {
   if (!value) return "";
-  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(new Date(value));
+  return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(new Date(value));
 }
 
-function formatDay(value: string | null): string {
+function formatDay(value: string | null, locale = "en"): string {
   if (!value) return "Undated";
-  return new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(new Date(value));
+  return new Intl.DateTimeFormat(locale, { weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(new Date(value));
 }
 
-function formatTime(value: string | null): string {
+function formatTime(value: string | null, locale = "en"): string {
   if (!value) return "";
-  return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(value));
+  return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(new Date(value));
 }

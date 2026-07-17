@@ -145,10 +145,21 @@ export interface CurrentUser {
   avatarUrl?: string | null;
 }
 
+export type ThemePreference = "system" | "light" | "dark";
+
+export type AppLanguage = "en" | "zh-CN" | "zh-TW" | "ja" | "es" | "fr" | "de" | "pt" | "ko" | "ms";
+
+export interface AppPreferences {
+  theme: ThemePreference;
+  language: AppLanguage;
+}
+
 export interface AppSnapshot {
   stats: ArchiveStats;
   conversations: ConversationSummary[];
   currentUser: CurrentUser | null;
+  preferences: AppPreferences;
+  appVersion: string;
 }
 
 export interface TeamsArchiveApi {
@@ -159,6 +170,7 @@ export interface TeamsArchiveApi {
   getConversationParticipants(conversationId: string): Promise<ParticipantRecord[]>;
   getConversationAttachments(conversationId: string): Promise<AttachmentRecord[]>;
   setCurrentUser(user: CurrentUser | null): Promise<CurrentUser | null>;
+  setPreferences(preferences: AppPreferences): Promise<AppPreferences>;
   search(query: string): Promise<SearchResult[]>;
   findInConversation(conversationId: string, query: string, filters?: MessageFilters): Promise<ConversationFindResult>;
   startExtraction(options: ExtractionOptions): Promise<ImportResult>;

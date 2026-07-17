@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, protocol, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -193,8 +193,8 @@ function createWindow(): void {
     height: 860,
     minWidth: 980,
     minHeight: 640,
-    backgroundColor: "#f5f5f7",
-    title: APP_NAME,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#202124" : "#f5f5f7",
+    title: `${APP_NAME} v${app.getVersion()}`,
     icon: appIconPath,
     webPreferences: {
       preload: path.join(__dirname, "../preload/index.cjs"),
@@ -244,7 +244,9 @@ function registerIpc(): void {
   ipcMain.handle("archive:getSnapshot", () => ({
     stats: store.getStats(),
     conversations: store.listConversations(),
-    currentUser: store.getCurrentUser()
+    currentUser: store.getCurrentUser(),
+    preferences: store.getPreferences(),
+    appVersion: app.getVersion()
   }));
 
   ipcMain.handle("archive:getMessages", (_event, conversationId: string, filters = {}) => store.getMessages(conversationId, filters));
@@ -253,6 +255,11 @@ function registerIpc(): void {
   ipcMain.handle("archive:getConversationParticipants", (_event, conversationId: string) => store.getConversationParticipants(conversationId));
   ipcMain.handle("archive:getConversationAttachments", (_event, conversationId: string) => store.getConversationAttachments(conversationId));
   ipcMain.handle("archive:setCurrentUser", (_event, user) => store.setCurrentUser(user));
+  ipcMain.handle("archive:setPreferences", (_event, preferences) => {
+    const saved = store.setPreferences(preferences);
+    nativeTheme.themeSource = saved.theme;
+    return saved;
+  });
   ipcMain.handle("archive:search", (_event, query: string) => store.search(query));
   ipcMain.handle("archive:findInConversation", (_event, conversationId: string, query: string, filters = {}) => store.findInConversation(conversationId, query, filters));
   ipcMain.handle("archive:seedDemoData", () => store.seedDemoData());
@@ -333,6 +340,7 @@ app.whenReady().then(() => {
     iconPath: getAppIconPath()
   });
   store = new ArchiveStore(app.getPath("userData"));
+  nativeTheme.themeSource = store.getPreferences().theme;
   registerArchiveFileProtocol();
   registerIpc();
   createWindow();
